@@ -43,6 +43,11 @@ Vision observations use local screenshot processing, optional Tesseract OCR,
 conservative OpenCV detection, and optional macOS accessibility. No external vision
 provider or semantic model is used by default.
 
+Autonomous tasks are process-bound and use conservative structured planning.
+Write actions remain approval-gated, verification uses fresh observations, retries
+are bounded, and active native calls cannot be forcibly cancelled. Workflow storage
+and general LLM planning are not implemented.
+
 ## Operating procedure
 
 1. Call `capture_screen` (or legacy `screenshot`) to inspect the current screen.
