@@ -32,6 +32,8 @@ class TesseractOCRProvider:
             return False
 
     def extract(self, image: Image.Image, metadata: ScreenMetadata) -> tuple[TextRegion, ...]:
+        if not self.available:
+            raise ProviderUnavailableError("Tesseract OCR executable or provider is unavailable")
         try:
             import pytesseract
         except ImportError as exc:
