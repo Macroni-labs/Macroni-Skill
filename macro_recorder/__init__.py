@@ -1,5 +1,18 @@
 """Macroni: record clicks and keys on a Mac and replay them, even after a window moves."""
 
+from .autonomy import (
+    ActionResult,
+    ExecutionReport,
+    StepResult,
+    StepState,
+    Task,
+    TaskExecutor,
+    TaskPlanner,
+    TaskState,
+    TaskStep,
+    TaskStore,
+    Verification,
+)
 from .computer import ComputerController, ScreenInfo, get_primary_screen_size
 from .core import (
     ConfigurationError,
@@ -92,4 +105,15 @@ __all__ = [
     "PermissionDeniedError",
     "SecurityEngine",
     "default_state_directory",
+    "ActionResult",
+    "ExecutionReport",
+    "StepResult",
+    "StepState",
+    "Task",
+    "TaskExecutor",
+    "TaskPlanner",
+    "TaskState",
+    "TaskStep",
+    "TaskStore",
+    "Verification",
 ]
