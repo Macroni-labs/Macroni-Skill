@@ -30,6 +30,13 @@ from macro_recorder import (
     default_state_directory,
     get_primary_screen_size,
 )
+from macro_recorder.autonomy import (
+    ExecutionReport,
+    Task,
+    TaskExecutor,
+    TaskPlanner,
+    TaskStore,
+)
 from macro_recorder.vision import (
     ElementMatch,
     Observation,
@@ -356,6 +363,62 @@ class _Vision:
         )
 
 
+class _Tasks:
+    def __init__(self, client: Macroni) -> None:
+        self._client = client
+        self._store = TaskStore()
+        self._planner = TaskPlanner(self._store)
+        self._executor = TaskExecutor(client, self._store)
+
+    def create(
+        self,
+        description: str,
+        steps: list[dict[str, object]] | None = None,
+    ) -> Task:
+        self._client._ensure_open()
+        return self._planner.create(description, steps)
+
+    def plan(self, task_id: str) -> Task:
+        self._client._ensure_open()
+        return self._planner.plan(self._store.get(task_id))
+
+    def execute(
+        self,
+        task_id: str,
+        approval_tokens: dict[str, str | list[str]] | None = None,
+    ) -> Task:
+        self._client._ensure_open()
+        return self._executor.execute(task_id, approval_tokens)
+
+    def get(self, task_id: str) -> Task:
+        self._client._ensure_open()
+        return self._store.get(task_id)
+
+    def pause(self, task_id: str) -> Task:
+        self._client._ensure_open()
+        return self._executor.pause(task_id)
+
+    def resume(
+        self,
+        task_id: str,
+        approval_tokens: dict[str, str | list[str]] | None = None,
+    ) -> Task:
+        self._client._ensure_open()
+        return self._executor.resume(task_id, approval_tokens)
+
+    def cancel(self, task_id: str) -> Task:
+        self._client._ensure_open()
+        return self._executor.cancel(task_id)
+
+    def verify(self, task_id: str, step_id: str) -> dict[str, object]:
+        self._client._ensure_open()
+        return self._executor.verify(task_id, step_id)
+
+    def report(self, task_id: str) -> ExecutionReport:
+        self._client._ensure_open()
+        return self._executor.report(task_id)
+
+
 class Macroni:
     """Context-managed typed access to supported Macroni desktop operations.
 
@@ -390,6 +453,7 @@ class Macroni:
         self.keyboard = _Keyboard(self)
         self.windows = _Windows(self)
         self.vision = _Vision(self)
+        self.tasks = _Tasks(self)
         self._closed = False
         self._desktop_lock = RLock()
 
@@ -501,4 +565,6 @@ __all__ = [
     "Macroni",
     "MacroniOptions",
     "PermissionDeniedError",
+    "ExecutionReport",
+    "Task",
 ]
