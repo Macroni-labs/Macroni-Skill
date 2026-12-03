@@ -54,6 +54,10 @@ contents.
   native accessibility behavior requires independent host validation.
 - Screenshots and OCR/accessibility text remain local and in memory by default.
   Vision click approvals store review metadata only, not screenshot or OCR content.
+- Autonomous tasks execute only declared step actions and never bypass per-action
+  approval. Task retries do not replay a consumed approval; write-action retries
+  require explicit configuration and a fresh token. Task state is process-bound
+  and not a durable authorization or execution queue.
 - Operation risk depends on context. A click may still trigger a consequential action;
   review the visible screen before approving it.
 
