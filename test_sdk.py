@@ -34,6 +34,22 @@ class MockBackend:
 
 
 class PublicSDKTests(unittest.TestCase):
+    def test_sdk_task_create_plan_execute_report(self):
+        backend = MockBackend()
+        client = Macroni(
+            controller=ComputerController(backend, (80, 60)),
+            security=SecurityEngine(),
+        )
+        with client:
+            task = client.tasks.create("wait 0.01 seconds")
+            planned = client.tasks.plan(task.id)
+            planned_state = planned.state.value
+            executed = client.tasks.execute(task.id)
+            report = client.tasks.report(task.id)
+        self.assertEqual(planned_state, "ready")
+        self.assertEqual(executed.state.value, "completed")
+        self.assertEqual(report.total_steps, 1)
+
     def test_public_sdk_annotations_resolve(self):
         self.assertIn("backend", get_type_hints(Macroni.__init__))
 
