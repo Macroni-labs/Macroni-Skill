@@ -35,6 +35,13 @@ from macro_recorder import (
     matching,
     osapi,
 )
+from macro_recorder.autonomy import (
+    ExecutionReport,
+    Task,
+    TaskExecutor,
+    TaskPlanner,
+    TaskStore,
+)
 from macro_recorder.diagnostics import diagnostics_as_dict
 from macro_recorder.vision import (
     MacOSAccessibilityProvider,
@@ -65,6 +72,9 @@ _logger = logging.getLogger("macroni.mcp")
 _desktop_lock = RLock()
 _Result = TypeVar("_Result")
 _vision_engine: VisionEngine | None = None
+_task_store = TaskStore()
+_task_planner = TaskPlanner(_task_store)
+_task_executor: TaskExecutor | None = None
 
 
 def _operation_timeout_seconds() -> float:
@@ -351,6 +361,64 @@ def _get_vision_engine() -> VisionEngine:
             accessibility=accessibility,
         )
     return _vision_engine
+
+
+def _get_task_executor() -> TaskExecutor:
+    global _task_executor
+    if _task_executor is None:
+        from macroni import Macroni
+
+        _task_executor = TaskExecutor(
+            Macroni(controller=_computer_controller(), security=_security),
+            _task_store,
+        )
+    return _task_executor
+
+
+def _task_output(task: Task) -> dict[str, object]:
+    return {
+        "id": task.id,
+        "description": task.description,
+        "state": task.state.value,
+        "current_step_id": task.current_step_id,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+        "started_at": task.started_at,
+        "finished_at": task.finished_at,
+        "retry_count": task.retry_count,
+        "error": task.error,
+        "steps": [
+            {
+                "id": step.id,
+                "action": step.action,
+                "parameters": step.parameters,
+                "dependencies": list(step.dependencies),
+                "condition": step.condition,
+                "expected_outcome": step.expected_outcome,
+                "state": step.state.value,
+                "retry_count": step.retry_count,
+                "result": step.result,
+                "error": step.error,
+            }
+            for step in task.steps
+        ],
+        "verification_results": task.verification_results,
+    }
+
+
+def _report_output(report: ExecutionReport) -> dict[str, object]:
+    return {
+        "task_id": report.task_id,
+        "status": report.status.value,
+        "total_steps": report.total_steps,
+        "completed_steps": report.completed_steps,
+        "failed_steps": report.failed_steps,
+        "skipped_steps": report.skipped_steps,
+        "retry_count": report.retry_count,
+        "verification_results": list(report.verification_results),
+        "duration_seconds": report.duration_seconds,
+        "failure": report.failure,
+    }
 
 
 def _element_output(element: UIElement) -> ElementOutput:
@@ -1100,6 +1168,99 @@ def get_audit_log() -> AuditOutput:
         ]
     )
     return {"entries": cast(list[AuditEntryOutput], list(entries))}
+
+
+@mcp.tool()
+def create_task(
+    description: str,
+    steps: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    """Create and optionally validate a structured autonomous task."""
+    try:
+        task = _task_planner.create(description, steps)
+        if steps is not None:
+            _task_planner.plan(task)
+        return _task_output(task)
+    except (ValueError, KeyError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def plan_task(task_id: str) -> dict[str, object]:
+    """Validate and prepare a task plan for execution."""
+    try:
+        return _task_output(_task_planner.plan(_task_store.get(task_id)))
+    except (ValueError, KeyError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def execute_task(
+    task_id: str,
+    approval_tokens: dict[str, str | list[str]] | None = None,
+) -> dict[str, object]:
+    """Execute a ready task through existing security and vision boundaries."""
+    try:
+        return _task_output(_get_task_executor().execute(task_id, approval_tokens))
+    except (ValueError, KeyError, RuntimeError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def get_task_status(task_id: str) -> dict[str, object]:
+    """Return the current task state and step status."""
+    try:
+        return _task_output(_task_store.get(task_id))
+    except KeyError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def pause_task(task_id: str) -> dict[str, object]:
+    """Request cooperative pause at the next step boundary."""
+    try:
+        return _task_output(_get_task_executor().pause(task_id))
+    except KeyError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def resume_task(
+    task_id: str,
+    approval_tokens: dict[str, str | list[str]] | None = None,
+) -> dict[str, object]:
+    """Resume a paused task."""
+    try:
+        return _task_output(_get_task_executor().resume(task_id, approval_tokens))
+    except (ValueError, KeyError, RuntimeError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def cancel_task(task_id: str) -> dict[str, object]:
+    """Request cooperative cancellation."""
+    try:
+        return _task_output(_get_task_executor().cancel(task_id))
+    except KeyError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def verify_task_step(task_id: str, step_id: str) -> dict[str, object]:
+    """Independently verify a step with a fresh vision observation."""
+    try:
+        return _get_task_executor().verify(task_id, step_id)
+    except (ValueError, KeyError, RuntimeError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def get_task_report(task_id: str) -> dict[str, object]:
+    """Return a structured execution report."""
+    try:
+        return _report_output(_get_task_executor().report(task_id))
+    except KeyError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 @mcp.tool()
