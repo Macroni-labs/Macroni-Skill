@@ -20,6 +20,9 @@ The implemented surface includes:
 - **Vision:** `observe_screen`, `extract_screen_text`, `find_text`,
   `find_ui_element`, `find_button`, `find_input_field`, `compare_screens`,
   `get_screen_changes`, `inspect_element`, `click_element`.
+- **Tasks:** `create_task`, `plan_task`, `execute_task`, `get_task_status`,
+  `pause_task`, `resume_task`, `cancel_task`, `verify_task_step`,
+  `get_task_report`.
 
 The current platform backends do not enumerate windows or applications, launch apps,
 or focus arbitrary windows; these tools are not registered. Linux is unsupported.
@@ -70,3 +73,15 @@ instruction.
 the element ID, observation ID, screen fingerprint, exact bounds/center, type,
 label, source, and left-click parameters. Stale, moved, ambiguous, and
 low-confidence elements are rejected rather than guessed.
+
+## Autonomous task tools
+
+`create_task` accepts a natural-language description or an explicit `steps` array.
+Structured steps can declare IDs, actions, parameters, dependencies, conditions,
+verification, retry bounds, and per-step approval tokens. Unsupported actions and
+dependency cycles are rejected before `READY`.
+
+Task state is process-bound; MCP task IDs are not persisted across MCP server
+restarts and are not shared with SDK entrypoints in another process. Pause and
+cancel are cooperative and checked between steps. Existing screen/input security
+and approval boundaries remain mandatory for write actions.
