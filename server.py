@@ -22,7 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PIL import Image, UnidentifiedImageError
 from mcp.server.mcpserver import MCPServer
 
-from macro_recorder import matching, osapi
+from macro_recorder import (
+    ActionRisk,
+    ComputerController,
+    SecurityEngine,
+    matching,
+    osapi,
+)
 
 mcp = MCPServer("macroni-agent-tool", version="0.1.0",
                 instructions="Screen tools: screenshot and find_element. "
@@ -30,6 +36,7 @@ mcp = MCPServer("macroni-agent-tool", version="0.1.0",
                              "Keyboard tools: type_text. Screen coordinates use logical "
                              "display points. Inspect the screen and obtain user "
                              "authorization before consequential actions.")
+_security = SecurityEngine()
 
 _MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_REFERENCE_IMAGE_PIXELS = 20_000_000
@@ -92,10 +99,14 @@ def _validate_click(x: float, y: float, button: str, width: int, height: int) ->
         raise ValueError(f"coordinates must satisfy 0 <= x < {width} and 0 <= y < {height}")
 
 
+def _computer_controller() -> ComputerController:
+    return ComputerController(osapi, _screen_size())
+
+
 @mcp.tool()
 def screenshot() -> str:
     """Take a screenshot of the main screen right now. Returns a base64 PNG."""
-    return _image_to_b64(osapi.grab_screen())
+    return _image_to_b64(_computer_controller().screenshot())
 
 
 @mcp.tool()
@@ -107,29 +118,36 @@ def find_element(reference_image_base64: str) -> dict:
     {"found": false} if it can't be found right now. Reference images must be valid
     base64-encoded images no larger than 10 MiB or 20 megapixels."""
     crop = _b64_to_image(reference_image_base64)
-    shot = osapi.grab_screen()
-    sw, _ = _screen_size()
+    controller = _computer_controller()
+    shot = controller.screenshot()
+    sw = controller.screen.width
     ev = {"crop": _image_to_b64(crop), "ox": crop.width / 2, "oy": crop.height / 2}
     hit = matching.locate(ev, shot, sw)
     return {"found": True, "x": hit[0], "y": hit[1]} if hit else {"found": False}
 
 
 @mcp.tool()
-def click(x: float, y: float, button: Literal["left", "right", "middle"] = "left") -> str:
+def click(
+    x: float,
+    y: float,
+    button: Literal["left", "right", "middle"] = "left",
+    approval_token: str | None = None,
+) -> str:
     """Click at an exact screen position. Use find_element first if you only have a
     picture of the target, not its exact position -- the screen may have changed.
     Coordinates are logical display points; button must be left, right, or middle."""
-    sw, sh = _screen_size()
-    _validate_click(x, y, button, sw, sh)
-    osapi.glide_to(x, y)
-    osapi.mouse_button(button, True, x, y)
-    osapi.mouse_button(button, False, x, y)
+    _security.require_authorized(
+        "click", ActionRisk.MEDIUM, approval_token=approval_token
+    )
+    _computer_controller().click(x, y, button)
     return f"clicked ({x:.0f}, {y:.0f}) with {button}"
 
 
 @mcp.tool()
 def find_and_click(
-    reference_image_base64: str, button: Literal["left", "right", "middle"] = "left"
+    reference_image_base64: str,
+    button: Literal["left", "right", "middle"] = "left",
+    approval_token: str | None = None,
 ) -> dict:
     """The main tool: find a UI element from a reference picture, and click it, in one
     call. This is what makes an agent's clicks survive the screen changing between
@@ -138,6 +156,9 @@ def find_and_click(
     20 megapixels."""
     if button not in _BUTTONS:
         raise ValueError("button must be one of: left, right, middle")
+    _security.require_authorized(
+        "find_and_click", ActionRisk.MEDIUM, approval_token=approval_token
+    )
     hit = find_element(reference_image_base64)
     if not hit["found"]:
         return hit
@@ -146,14 +167,22 @@ def find_and_click(
 
 
 @mcp.tool()
-def type_text(text: str) -> str:
+def type_text(text: str, approval_token: str | None = None) -> str:
     """Type literal text, one character at a time, as if typed on the keyboard.
     Use only after confirming the focused application and obtaining authorization
     before sending messages, submitting forms, or entering sensitive information."""
-    for ch in text:
-        osapi.key_event({"char": ch}, True)
-        osapi.key_event({"char": ch}, False)
-    return f"typed {len(text)} characters"
+    _security.require_authorized(
+        "type_text", ActionRisk.MEDIUM, approval_token=approval_token
+    )
+    length = _computer_controller().type_text(text)
+    return f"typed {length} characters"
+
+
+@mcp.tool()
+def emergency_stop() -> dict:
+    """Immediately deny all subsequent Macroni desktop actions."""
+    _security.emergency_stop()
+    return {"stopped": True}
 
 
 def main() -> None:
