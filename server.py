@@ -22,7 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PIL import Image, UnidentifiedImageError
 from mcp.server.mcpserver import MCPServer
 
-from macro_recorder import ComputerController, matching, osapi
+from macro_recorder import (
+    ActionRisk,
+    ComputerController,
+    SecurityEngine,
+    matching,
+    osapi,
+)
 
 mcp = MCPServer("macroni-agent-tool", version="0.1.0",
                 instructions="Screen tools: screenshot and find_element. "
@@ -30,6 +36,7 @@ mcp = MCPServer("macroni-agent-tool", version="0.1.0",
                              "Keyboard tools: type_text. Screen coordinates use logical "
                              "display points. Inspect the screen and obtain user "
                              "authorization before consequential actions.")
+_security = SecurityEngine()
 
 _MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_REFERENCE_IMAGE_PIXELS = 20_000_000
@@ -120,17 +127,27 @@ def find_element(reference_image_base64: str) -> dict:
 
 
 @mcp.tool()
-def click(x: float, y: float, button: Literal["left", "right", "middle"] = "left") -> str:
+def click(
+    x: float,
+    y: float,
+    button: Literal["left", "right", "middle"] = "left",
+    approval_token: str | None = None,
+) -> str:
     """Click at an exact screen position. Use find_element first if you only have a
     picture of the target, not its exact position -- the screen may have changed.
     Coordinates are logical display points; button must be left, right, or middle."""
+    _security.require_authorized(
+        "click", ActionRisk.MEDIUM, approval_token=approval_token
+    )
     _computer_controller().click(x, y, button)
     return f"clicked ({x:.0f}, {y:.0f}) with {button}"
 
 
 @mcp.tool()
 def find_and_click(
-    reference_image_base64: str, button: Literal["left", "right", "middle"] = "left"
+    reference_image_base64: str,
+    button: Literal["left", "right", "middle"] = "left",
+    approval_token: str | None = None,
 ) -> dict:
     """The main tool: find a UI element from a reference picture, and click it, in one
     call. This is what makes an agent's clicks survive the screen changing between
@@ -139,6 +156,9 @@ def find_and_click(
     20 megapixels."""
     if button not in _BUTTONS:
         raise ValueError("button must be one of: left, right, middle")
+    _security.require_authorized(
+        "find_and_click", ActionRisk.MEDIUM, approval_token=approval_token
+    )
     hit = find_element(reference_image_base64)
     if not hit["found"]:
         return hit
@@ -147,12 +167,22 @@ def find_and_click(
 
 
 @mcp.tool()
-def type_text(text: str) -> str:
+def type_text(text: str, approval_token: str | None = None) -> str:
     """Type literal text, one character at a time, as if typed on the keyboard.
     Use only after confirming the focused application and obtaining authorization
     before sending messages, submitting forms, or entering sensitive information."""
+    _security.require_authorized(
+        "type_text", ActionRisk.MEDIUM, approval_token=approval_token
+    )
     length = _computer_controller().type_text(text)
     return f"typed {length} characters"
+
+
+@mcp.tool()
+def emergency_stop() -> dict:
+    """Immediately deny all subsequent Macroni desktop actions."""
+    _security.emergency_stop()
+    return {"stopped": True}
 
 
 def main() -> None:
