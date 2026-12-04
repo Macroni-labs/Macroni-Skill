@@ -1,0 +1,55 @@
+# MCP server
+
+Macroni exposes local computer tools over MCP stdio. Start it with the installed
+`macroni-mcp` command or `python server.py` from a source checkout. It does not host
+an HTTP listener or connect to a model provider.
+
+## Tools
+
+The implemented surface includes:
+
+- **Screen:** `capture_screen`, `get_screen_info`, `find_element`; legacy `screenshot`
+  remains available.
+- **Mouse:** `click`, `double_click`, `right_click`, `move_mouse`, `drag`, `scroll`,
+  `find_and_click`.
+- **Keyboard:** `type_text`, `press_key`, `hotkey`.
+- **Window:** `get_active_window` where the platform backend can report a label.
+- **Security:** `get_permissions`, `request_approval`, `get_audit_log`,
+  `emergency_stop`.
+- **Diagnostics:** `doctor`.
+
+The current platform backends do not enumerate windows or applications, launch apps,
+or focus arbitrary windows; these tools are not registered. Linux is unsupported.
+Consult [api_reference.md](api_reference.md) for arguments, results, approvals, and
+validation.
+
+## Security and result handling
+
+Low-risk observations are permitted unless the emergency stop is active. All
+synthetic input requires a one-time approval token by default. High-risk key/drag
+actions are never automatically allowed. MCP exceptions are returned as tool errors;
+clients must inspect the result error state and verify important actions from a new
+screen observation.
+
+The approval process is intentionally separate from MCP: the agent calls
+`request_approval`, then a local operator runs `macroni-approve approve <request-id>`
+in an independent interactive terminal. The MCP server never accepts approvals from
+the agent. The local process displays exact action arguments and requires a typed
+confirmation. Do not expose that terminal to the agent.
+
+## Cancellation and timeouts
+
+Handlers are synchronous and serialized. MCP may cancel a request at the protocol
+level, but the platform APIs do not expose safe cancellation for an input event
+already in progress. Macroni does not promise a hard timeout for an in-flight desktop
+operation. The server processes queued operations sequentially to avoid interleaving.
+
+## Configuration and logs
+
+`MACRONI_STATE_DIR` selects the parent directory for the approval database and audit
+log. The default is the platform application-data directory. `MACRONI_LOG_LEVEL`
+sets stderr logging level (`WARNING` by default); protocol stdout is reserved for MCP
+stdio messages.
+
+For client configuration examples see [integrations.md](integrations.md). For local
+SDK usage see [sdk.md](sdk.md).
