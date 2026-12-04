@@ -156,5 +156,10 @@ def type_text(text: str) -> str:
     return f"typed {len(text)} characters"
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Run the MCP server over stdio."""
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()
