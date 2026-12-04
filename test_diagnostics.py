@@ -60,4 +60,3 @@ class DiagnosticsTests(unittest.TestCase):
                 "MCP server command",
             } <= results
         )
-
