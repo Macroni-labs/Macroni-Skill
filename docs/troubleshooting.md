@@ -52,7 +52,7 @@ again instead of reusing stale coordinates.
 
 ```bash
 python -m pip check
-python -m unittest -v test_mcp
+python -m unittest -v
 ```
 
 These automated tests do not capture the desktop or send input. If permission errors
