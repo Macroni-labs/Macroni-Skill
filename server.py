@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PIL import Image, UnidentifiedImageError
 from mcp.server.mcpserver import MCPServer
 
-from macro_recorder import matching, osapi
+from macro_recorder import ComputerController, matching, osapi
 
 mcp = MCPServer("macroni-agent-tool", version="0.1.0",
                 instructions="Screen tools: screenshot and find_element. "
@@ -92,10 +92,14 @@ def _validate_click(x: float, y: float, button: str, width: int, height: int) ->
         raise ValueError(f"coordinates must satisfy 0 <= x < {width} and 0 <= y < {height}")
 
 
+def _computer_controller() -> ComputerController:
+    return ComputerController(osapi, _screen_size())
+
+
 @mcp.tool()
 def screenshot() -> str:
     """Take a screenshot of the main screen right now. Returns a base64 PNG."""
-    return _image_to_b64(osapi.grab_screen())
+    return _image_to_b64(_computer_controller().screenshot())
 
 
 @mcp.tool()
@@ -107,8 +111,9 @@ def find_element(reference_image_base64: str) -> dict:
     {"found": false} if it can't be found right now. Reference images must be valid
     base64-encoded images no larger than 10 MiB or 20 megapixels."""
     crop = _b64_to_image(reference_image_base64)
-    shot = osapi.grab_screen()
-    sw, _ = _screen_size()
+    controller = _computer_controller()
+    shot = controller.screenshot()
+    sw = controller.screen.width
     ev = {"crop": _image_to_b64(crop), "ox": crop.width / 2, "oy": crop.height / 2}
     hit = matching.locate(ev, shot, sw)
     return {"found": True, "x": hit[0], "y": hit[1]} if hit else {"found": False}
@@ -119,11 +124,7 @@ def click(x: float, y: float, button: Literal["left", "right", "middle"] = "left
     """Click at an exact screen position. Use find_element first if you only have a
     picture of the target, not its exact position -- the screen may have changed.
     Coordinates are logical display points; button must be left, right, or middle."""
-    sw, sh = _screen_size()
-    _validate_click(x, y, button, sw, sh)
-    osapi.glide_to(x, y)
-    osapi.mouse_button(button, True, x, y)
-    osapi.mouse_button(button, False, x, y)
+    _computer_controller().click(x, y, button)
     return f"clicked ({x:.0f}, {y:.0f}) with {button}"
 
 
@@ -150,10 +151,8 @@ def type_text(text: str) -> str:
     """Type literal text, one character at a time, as if typed on the keyboard.
     Use only after confirming the focused application and obtaining authorization
     before sending messages, submitting forms, or entering sensitive information."""
-    for ch in text:
-        osapi.key_event({"char": ch}, True)
-        osapi.key_event({"char": ch}, False)
-    return f"typed {len(text)} characters"
+    length = _computer_controller().type_text(text)
+    return f"typed {length} characters"
 
 
 def main() -> None:
