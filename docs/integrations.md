@@ -23,7 +23,7 @@ Create `.vscode/mcp.json` in the workspace that contains Macroni:
 
 For Windows, point `command` to
 `${workspaceFolder}\.venv\Scripts\macroni-mcp.exe`. Restart or refresh the MCP
-server from VS Code and confirm the five Macroni tools appear in the client.
+server from VS Code and confirm Macroni's tools appear in the client.
 
 ## Claude Code
 
@@ -66,12 +66,26 @@ Configure a stdio server with:
 Alternatively, run the source checkout with the environment's Python interpreter and
 the absolute path to `server.py`.
 
+Set `MACRONI_STATE_DIR` in the MCP server environment only if you want to move the
+private local approval database and audit log from the default application-data
+directory. This environment variable is optional; no client-specific Macroni keys
+are required.
+
 ## Verify the connection
 
-The client should discover `screenshot`, `find_element`, `click`, `find_and_click`,
-and `type_text`. Tool discovery does not capture the screen or send input. Avoid
-invoking interaction tools until the correct desktop is visible and the user has
-authorized any consequential action.
+The client should discover the supported screen, mouse, keyboard, window, security,
+and diagnostics tools described in [api_reference.md](api_reference.md). Macroni
+does not expose window/app enumeration, app launching, or focus controls. Tool
+discovery does not capture the screen or send input.
+
+Input calls require local operator approval by default. After the agent requests an
+approval, the operator must run `macroni-approve approve <request-id>` in a separate,
+interactive local terminal, review the exact parameters, and manually provide the
+one-time token to the corresponding MCP call. Never let the agent invoke this
+approval command or control its terminal.
+
+The MCP handlers are synchronous; mid-operation cancellation and enforced operation
+timeouts are not supported by the current platform backends.
 
 For install and permission troubleshooting, see
 [installation.md](installation.md) and [troubleshooting.md](troubleshooting.md).
