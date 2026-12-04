@@ -8,17 +8,20 @@ from .core import (
     OperationCancelledError,
     OperationTimeoutError,
 )
-from .computer import ComputerController, ScreenInfo
+from .computer import ComputerController, ScreenInfo, get_primary_screen_size
 from .security import (
     ActionRisk,
     ApprovalGrant,
+    ApprovalStore,
     AuditEntry,
+    PendingApproval,
     PermissionDecision,
     PermissionDeniedError,
     SecurityEngine,
+    default_state_directory,
 )
 
-__version__ = "1.0.0"
+__version__ = "0.1.0"
 
 __all__ = [
     "ConfigurationError",
@@ -30,10 +33,14 @@ __all__ = [
     "OperationTimeoutError",
     "ComputerController",
     "ScreenInfo",
+    "get_primary_screen_size",
     "ActionRisk",
     "ApprovalGrant",
+    "ApprovalStore",
     "AuditEntry",
+    "PendingApproval",
     "PermissionDecision",
     "PermissionDeniedError",
     "SecurityEngine",
+    "default_state_directory",
 ]
