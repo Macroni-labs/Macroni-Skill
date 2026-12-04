@@ -1,15 +1,20 @@
 import base64
 import io
 import math
+import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
 
 import server
-from macro_recorder import PermissionDeniedError
+from macro_recorder import ApprovalStore, SecurityEngine
 
 
 class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -25,13 +30,29 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             set(tools),
             {
                 "screenshot",
+                "capture_screen",
+                "get_screen_info",
                 "find_element",
                 "click",
                 "find_and_click",
                 "type_text",
+                "double_click",
+                "right_click",
+                "move_mouse",
+                "drag",
+                "scroll",
+                "press_key",
+                "hotkey",
+                "get_active_window",
+                "get_permissions",
+                "request_approval",
+                "get_audit_log",
                 "emergency_stop",
+                "doctor",
             },
         )
+        self.assertNotIn("list_windows", tools)
+        self.assertNotIn("list_applications", tools)
         self.assertEqual(
             tools["click"].input_schema["properties"]["button"]["enum"],
             ["left", "right", "middle"],
@@ -40,6 +61,36 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             tools["find_and_click"].input_schema["properties"]["button"]["enum"],
             ["left", "right", "middle"],
         )
+        self.assertEqual(tools["get_permissions"].output_schema["type"], "object")
+        self.assertEqual(tools["capture_screen"].output_schema["type"], "object")
+        self.assertEqual(tools["emergency_stop"].output_schema["type"], "object")
+
+    async def test_server_returns_structured_data_and_protocol_errors(self):
+        with TemporaryDirectory() as state_directory:
+            environment = os.environ.copy()
+            environment["MACRONI_STATE_DIR"] = state_directory
+            parameters = StdioServerParameters(
+                command=sys.executable,
+                args=["server.py"],
+                env=environment,
+            )
+            async with stdio_client(parameters) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    permissions = await session.call_tool("get_permissions", {})
+                    invalid_request = await session.call_tool(
+                        "request_approval",
+                        {"action": "unsupported_action", "parameters": {}},
+                    )
+                    stopped = await session.call_tool("emergency_stop", {})
+
+        self.assertFalse(permissions.is_error)
+        self.assertEqual(
+            permissions.structured_content["approval_method"],
+            "interactive local macroni-approve command",
+        )
+        self.assertTrue(invalid_request.is_error)
+        self.assertEqual(stopped.structured_content, {"stopped": True})
 
 
 class InputValidationTests(unittest.TestCase):
@@ -48,8 +99,40 @@ class InputValidationTests(unittest.TestCase):
             lambda: server.click(10, 10),
             lambda: server.type_text("hello"),
         ):
-            with self.subTest(operation=operation), self.assertRaises(PermissionDeniedError):
+            with self.subTest(operation=operation), self.assertRaises(ToolError):
                 operation()
+
+    def test_local_approval_executes_exactly_once(self):
+        parameters = {"x": 10, "y": 20, "button": "left", "clicks": 1}
+        with TemporaryDirectory() as directory:
+            store = ApprovalStore(Path(directory) / "approvals.sqlite3")
+            security = SecurityEngine(approval_store=store)
+            original_security = server._security
+            server._security = security
+            try:
+                controller = Mock()
+                with patch.object(server, "_computer_controller", return_value=controller):
+                    request = server.request_approval("click", parameters)
+                    token = store.approve(
+                        request["request_id"],
+                        approved_by="test operator",
+                        expires_in_seconds=60,
+                    )
+                    self.assertIn("clicked", server.click(10, 20, approval_token=token))
+                    with self.assertRaises(ToolError):
+                        server.click(10, 20, approval_token=token)
+                controller.click.assert_called_once_with(10, 20, "left")
+            finally:
+                server._security = original_security
+
+    def test_permission_and_diagnostics_tools_are_structured(self):
+        permissions = server.get_permissions()
+        self.assertEqual(permissions["approval_method"], "interactive local macroni-approve command")
+        self.assertFalse(permissions["approve_action_available_to_agent"])
+        report = server.doctor()
+        self.assertIn("diagnostics", report)
+        self.assertTrue(all({"name", "status", "detail"} <= item.keys()
+                            for item in report["diagnostics"]))
 
     def test_reference_image_is_decoded(self):
         buffer = io.BytesIO()
