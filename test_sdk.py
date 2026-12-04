@@ -110,4 +110,3 @@ class PublicSDKTests(unittest.TestCase):
                 with self.assertRaises(PermissionDeniedError):
                     client.mouse.click(12, 13, approval_token=token)
             self.assertIn(("mouse", "left", True, 12, 13, 1), backend.events)
-
