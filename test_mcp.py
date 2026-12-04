@@ -9,6 +9,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from PIL import Image
 
 import server
+from macro_recorder import PermissionDeniedError
 
 
 class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -22,7 +23,14 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in result.tools}
         self.assertEqual(
             set(tools),
-            {"screenshot", "find_element", "click", "find_and_click", "type_text"},
+            {
+                "screenshot",
+                "find_element",
+                "click",
+                "find_and_click",
+                "type_text",
+                "emergency_stop",
+            },
         )
         self.assertEqual(
             tools["click"].input_schema["properties"]["button"]["enum"],
@@ -35,6 +43,14 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class InputValidationTests(unittest.TestCase):
+    def test_medium_risk_mcp_actions_require_approval(self):
+        for operation in (
+            lambda: server.click(10, 10),
+            lambda: server.type_text("hello"),
+        ):
+            with self.subTest(operation=operation), self.assertRaises(PermissionDeniedError):
+                operation()
+
     def test_reference_image_is_decoded(self):
         buffer = io.BytesIO()
         Image.new("RGB", (4, 3), "white").save(buffer, format="PNG")
