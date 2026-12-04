@@ -18,6 +18,7 @@ dependencies = [
     "opencv-python-headless>=4.8",
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
 ]
 
 [project.urls]
@@ -27,10 +28,12 @@ Issues = "https://github.com/Macroni-labs/Macroni-Skill/issues"
 
 [project.scripts]
 macroni-mcp = "server:main"
+macroni = "macro_recorder.diagnostics:doctor_main"
+macroni-approve = "macro_recorder.approval_cli:approval_main"
 
 [tool.setuptools]
 py-modules = ["server"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["macro_recorder*"]
+include = ["macro_recorder*", "macroni*"]
