@@ -8,6 +8,7 @@ from .core import (
     OperationCancelledError,
     OperationTimeoutError,
 )
+from .computer import ComputerController, ScreenInfo
 
 __version__ = "1.0.0"
 
@@ -19,4 +20,6 @@ __all__ = [
     "MacroniError",
     "OperationCancelledError",
     "OperationTimeoutError",
+    "ComputerController",
+    "ScreenInfo",
 ]
