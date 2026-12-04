@@ -1,95 +1,86 @@
 # MCP API reference
 
-The server communicates over MCP stdio. Its tools are synchronous and use the exact
-names below. Successful output types remain compatible with the original server.
+Macroni runs as an MCP stdio server. Existing names and successful response shapes
+remain available for compatibility; the newer screen and input tools return structured
+objects. All coordinates are logical points on the primary display.
 
-## `screenshot`
+## Supported tools
 
-**Input:** `{}`; **Output:** a base64-encoded PNG string for the main display.
+| Category | Tool | Inputs and result |
+|---|---|---|
+| Screen | `screenshot` | Legacy base64 PNG string. |
+| Screen | `capture_screen` | `{ "mime_type": "image/png", "data": "<base64>" }`. |
+| Screen | `get_screen_info` | Primary display width, height, and coordinate system. |
+| Screen | `find_element` | Bounded reference image; returns `found` and match coordinates. |
+| Mouse | `click` | `x`, `y`, optional `button`; accepts an optional one-time approval token. |
+| Mouse | `double_click` | `x`, `y`; requires a parameter-bound approval token. |
+| Mouse | `right_click` | `x`, `y`; requires a parameter-bound approval token. |
+| Mouse | `move_mouse` | `x`, `y`; requires a parameter-bound approval token. |
+| Mouse | `drag` | Start/end points; high-risk approval required. |
+| Mouse | `scroll` | `x`, `y`, `dx`, `dy`; requires a parameter-bound approval token. |
+| Mouse | `find_and_click` | Reference image and optional button; approval is bound to the exact image and button. |
+| Keyboard | `type_text` | Literal text; requires approval bound to the exact text. |
+| Keyboard | `press_key` | One supported named key or character; high-risk approval required. |
+| Keyboard | `hotkey` | List of at least two key names/characters; high-risk approval required. |
+| Window | `get_active_window` | Returns the active application/window label where the backend provides it. |
+| Security | `get_permissions` | Current risk policy, emergency-stop state, and approval method. |
+| Security | `request_approval` | Queues an exact supported action and parameter object for local operator approval. |
+| Security | `get_audit_log` | Persisted authorization and local approval events. |
+| Security | `emergency_stop` | Stops subsequent observations and input actions; persists across server restarts. |
+| Diagnostics | `doctor` | Environment and permission report; does not capture screen contents. |
 
-The output is image data, not a local file path. Treat it as sensitive because it may
-contain information visible on the desktop.
+Window enumeration/focusing, application enumeration/launching, workflow tools, and
+vision/OCR are not implemented and are not registered.
 
-## `find_element`
+## Approval flow
 
-**Input:**
+Input tools are denied by default until the operator approves the exact action and
+parameters. For example, a click request uses:
 
 ```json
 {
-  "reference_image_base64": "..."
+  "action": "click",
+  "parameters": {
+    "x": 400,
+    "y": 250,
+    "button": "left",
+    "clicks": 1
+  }
 }
 ```
 
-**Output when found:**
+The MCP response contains a request ID and a `macroni-approve approve <request-id>`
+command. A local operator must run that command in an interactive terminal and type
+the confirmation phrase. The command displays the action and parameters. It emits a
+short-lived one-time token; pass that token to the corresponding action tool. Tokens
+are bound to the exact JSON action parameters, expire within five minutes, and cannot
+be replayed.
 
-```json
-{"found": true, "x": 400.0, "y": 250.0}
-```
+There are deliberately no MCP `approve_action`, `deny_action`, or
+`reset_emergency_stop` tools: an agent must not approve its own request. Use
+`macroni-approve list`, `macroni-approve deny <request-id>`, and
+`macroni-approve reset-emergency-stop` from a local interactive terminal. Do not
+delegate those local operator commands to the agent.
 
-**Output when not found:**
+The approval database is stored under the platform's Macroni application-data
+directory, with restrictive directory/file permissions on POSIX. Override its parent
+with `MACRONI_STATE_DIR`. Pending approvals contain their exact parameters so the
+operator can review them; avoid requesting approval for secrets.
 
-```json
-{"found": false}
-```
+## Validation and errors
 
-`reference_image_base64` must be a non-empty, strictly encoded base64 string containing
-a supported image. The decoded image is limited to 10 MiB and 20 megapixels. The
-coordinates are logical points on the main display and refer to the image center.
+Reference images must be non-empty, valid base64-encoded images no larger than 10 MiB
+or 20 megapixels. Mouse coordinates must be finite and inside the primary screen.
+Buttons are `left`, `right`, and `middle`. Named keys are limited to the supported
+keys documented in [the SDK guide](sdk.md).
 
-## `click`
+Invalid input, a denied/missing/expired approval, an active emergency stop, or a
+backend failure is reported as an MCP tool error; it is not returned as a successful
+action response. Verify important actions using a fresh screenshot.
 
-**Input:**
+## Lifecycle limitations
 
-```json
-{"x": 400.0, "y": 250.0, "button": "left"}
-```
-
-`x` and `y` are required finite numbers inside the screen bounds. `button` is optional
-and accepts `left`, `right`, or `middle`; it defaults to `left`.
-
-**Output:** a text message such as `clicked (400, 250) with left`.
-
-## `find_and_click`
-
-**Input:**
-
-```json
-{"reference_image_base64": "...", "button": "left"}
-```
-
-The reference image has the same validation and size limits as `find_element`. The
-button accepts `left`, `right`, or `middle`, defaulting to `left`.
-
-**Output when clicked:**
-
-```json
-{"found": true, "clicked": true, "x": 400.0, "y": 250.0}
-```
-
-When no match is found, the output is `{"found": false}` and no click is sent.
-
-## `type_text`
-
-**Input:**
-
-```json
-{"text": "Example text"}
-```
-
-**Output:** a text message such as `typed 12 characters`.
-
-Text is sent literally to the currently focused application. The tool does not verify
-which application has focus or whether the text was accepted.
-
-## Errors and client handling
-
-Invalid image data, unsupported mouse buttons, and invalid click coordinates raise
-input errors rather than producing a success-shaped response. MCP clients should
-inspect the tool result's error state and should not infer that a requested action
-succeeded from a tool call alone. Verify important actions using a fresh observation.
-
-## Not currently exposed
-
-The platform modules contain helpers for scrolling and active-application lookup, but
-there are no MCP tools yet for window management, application launching, key
-combinations, recording/playback, or workflow execution.
+Desktop handlers run synchronously. The current backends do not support safe
+mid-operation cancellation or enforced per-call timeouts; MCP cancellation cannot
+interrupt an OS input event already in progress. The server serializes local desktop
+operations so concurrent calls do not interleave.
