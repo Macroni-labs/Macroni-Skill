@@ -9,6 +9,14 @@ from .core import (
     OperationTimeoutError,
 )
 from .computer import ComputerController, ScreenInfo
+from .security import (
+    ActionRisk,
+    ApprovalGrant,
+    AuditEntry,
+    PermissionDecision,
+    PermissionDeniedError,
+    SecurityEngine,
+)
 
 __version__ = "1.0.0"
 
@@ -22,4 +30,10 @@ __all__ = [
     "OperationTimeoutError",
     "ComputerController",
     "ScreenInfo",
+    "ActionRisk",
+    "ApprovalGrant",
+    "AuditEntry",
+    "PermissionDecision",
+    "PermissionDeniedError",
+    "SecurityEngine",
 ]
