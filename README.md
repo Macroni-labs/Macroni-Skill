@@ -25,6 +25,15 @@ the current screen and input operations.
 Window enumeration/focus, application enumeration/launching, Linux support, OCR,
 workflow recording/playback, and memory are not implemented.
 
+## Compatibility
+
+| Platform | Status | Notes |
+|---|---|---|
+| macOS ARM64 | Implemented | CI runner target available; hardware/permission behavior depends on the local host |
+| macOS x86_64 | Implemented | Backend code is shared; native runner validation is CI/platform-dependent |
+| Windows x64 | Implemented | Elevated-window input and desktop permissions remain host-dependent |
+| Linux x64 | Unsupported | The backend returns `UnsupportedOperationError`; no desktop operations are claimed |
+
 Tool names and existing successful response formats are kept stable. See the
 [API reference](docs/api_reference.md) for current inputs and outputs.
 
