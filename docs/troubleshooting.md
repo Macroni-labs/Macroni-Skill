@@ -48,6 +48,14 @@ again instead of reusing stale coordinates.
 - Check the platform-specific installation instructions and Python error output.
 - Linux is not currently supported.
 
+## Timeout or cancellation behavior
+
+Set `MACRONI_OPERATION_TIMEOUT_SECONDS` for MCP or
+`MacroniOptions(operation_timeout_seconds=...)` for SDK calls only as a result
+deadline check. Native desktop calls can remain blocked; Python threads cannot
+terminate blocked OS calls safely. Use process isolation for requirements that
+need forced cancellation.
+
 ## Run safe checks
 
 ```bash
