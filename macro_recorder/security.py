@@ -99,12 +99,16 @@ class ApprovalStore:
         )
 
     def _connect(self) -> sqlite3.Connection:
+        if self.path.is_symlink():
+            raise ConfigurationError("approval database must not be a symbolic link")
+        if self.path.parent.is_symlink():
+            raise ConfigurationError("approval database directory must not be a symbolic link")
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.path.is_symlink():
+            raise ConfigurationError("approval database must not be a symbolic link")
+        if self.path.parent.is_symlink():
+            raise ConfigurationError("approval database directory must not be a symbolic link")
         if os.name != "nt":
-            if self.path.is_symlink():
-                raise ConfigurationError("approval database must not be a symbolic link")
-            if self.path.parent.is_symlink():
-                raise ConfigurationError("approval database directory must not be a symbolic link")
             if self.path.parent.stat().st_mode & 0o077:
                 raise ConfigurationError(
                     "approval database directory must not be accessible to group or other users"
