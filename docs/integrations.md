@@ -70,6 +70,8 @@ Set `MACRONI_STATE_DIR` in the MCP server environment only if you want to move t
 private local approval database and audit log from the default application-data
 directory. This environment variable is optional; no client-specific Macroni keys
 are required.
+`MACRONI_OPERATION_TIMEOUT_SECONDS` can set a positive post-operation deadline
+check. It does not terminate a blocked native desktop call.
 
 ## Verify the connection
 
