@@ -43,6 +43,8 @@ Handlers are synchronous and serialized. MCP may cancel a request at the protoco
 level, but the platform APIs do not expose safe cancellation for an input event
 already in progress. Macroni does not promise a hard timeout for an in-flight desktop
 operation. The server processes queued operations sequentially to avoid interleaving.
+Set `MACRONI_OPERATION_TIMEOUT_SECONDS` to a positive finite value to receive a
+post-operation timeout result. This is a bounded result check, not forced native-call termination.
 
 ## Configuration and logs
 
