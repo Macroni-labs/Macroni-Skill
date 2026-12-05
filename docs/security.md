@@ -47,6 +47,8 @@ contents.
 - The approval CLI is only independent when the user runs it outside agent control.
 - Tool calls are synchronous; active OS input cannot be safely interrupted by MCP
   cancellation, and per-operation hard timeouts are not currently available.
+- A caller with the same OS account can read or replace local user-level state unless
+  OS account isolation, filesystem controls, and process separation prevent it.
 - The current engine has no per-application allowlist, native accessibility-tree
   inspection, or permission scopes beyond exact action/parameter approval.
 - Operation risk depends on context. A click may still trigger a consequential action;
