@@ -6,13 +6,21 @@ from macro_recorder import (
     ExecutionState,
     MacroniConfig,
     OperationCancelledError,
+    OperationTimeoutError,
+    UnsupportedOperationError,
 )
 
 
 class MacroniCoreTests(unittest.TestCase):
+    def test_timeout_and_unsupported_exceptions_are_exported(self):
+        with self.assertRaisesRegex(OperationTimeoutError, ""):
+            raise OperationTimeoutError("test")
+        with self.assertRaisesRegex(UnsupportedOperationError, "Linux"):
+            raise UnsupportedOperationError("unsupported on Linux")
+
     def test_configuration_validation(self):
         MacroniConfig(operation_timeout_seconds=1, max_history_items=2)
-        for timeout in (0, -1, True, "30"):
+        for timeout in (0, -1, True, "30", float("inf"), float("nan")):
             with self.subTest(timeout=timeout):
                 with self.assertRaises(ConfigurationError):
                     MacroniConfig(operation_timeout_seconds=timeout)
@@ -41,9 +49,7 @@ class MacroniCoreTests(unittest.TestCase):
             lifecycle.succeed()
 
     def test_history_is_bounded(self):
-        lifecycle = ExecutionLifecycle(
-            "bounded task", MacroniConfig(max_history_items=2)
-        )
+        lifecycle = ExecutionLifecycle("bounded task", MacroniConfig(max_history_items=2))
         lifecycle.start()
         lifecycle.fail(ValueError("test failure"))
 
