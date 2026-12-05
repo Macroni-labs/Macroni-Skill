@@ -1,5 +1,6 @@
 """MCP stdio server for Macroni's screen, input, security, and diagnostics tools."""
 
+import argparse
 import base64
 import binascii
 import io
@@ -724,6 +725,11 @@ def doctor() -> DoctorOutput:
 
 def main() -> None:
     """Run the MCP server over stdio."""
+    parser = argparse.ArgumentParser(
+        prog="macroni-mcp",
+        description="Run the Macroni MCP server over stdio.",
+    )
+    parser.parse_args()
     logging.basicConfig(
         level=os.environ.get("MACRONI_LOG_LEVEL", "WARNING").upper(),
         stream=sys.stderr,
