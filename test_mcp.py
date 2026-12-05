@@ -3,9 +3,9 @@ import io
 import math
 import os
 import sys
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import Mock, patch
 
 from mcp import ClientSession
@@ -127,12 +127,16 @@ class InputValidationTests(unittest.TestCase):
 
     def test_permission_and_diagnostics_tools_are_structured(self):
         permissions = server.get_permissions()
-        self.assertEqual(permissions["approval_method"], "interactive local macroni-approve command")
+        self.assertEqual(
+            permissions["approval_method"],
+            "interactive local macroni-approve command",
+        )
         self.assertFalse(permissions["approve_action_available_to_agent"])
         report = server.doctor()
         self.assertIn("diagnostics", report)
-        self.assertTrue(all({"name", "status", "detail"} <= item.keys()
-                            for item in report["diagnostics"]))
+        self.assertTrue(
+            all({"name", "status", "detail"} <= item.keys() for item in report["diagnostics"])
+        )
 
     def test_reference_image_is_decoded(self):
         buffer = io.BytesIO()
@@ -163,8 +167,13 @@ class InputValidationTests(unittest.TestCase):
                 server._validate_click(10, 10, button, 100, 100)
 
         for x, y in (
-            (-1, 0), (100, 10), (10, 100), (math.inf, 10), ("10", 10),
-            (True, 10), (10**10000, 10),
+            (-1, 0),
+            (100, 10),
+            (10, 100),
+            (math.inf, 10),
+            ("10", 10),
+            (True, 10),
+            (10**10000, 10),
         ):
             with self.subTest(x=x, y=y), self.assertRaises(ValueError):
                 server._validate_click(x, y, "left", 100, 100)
