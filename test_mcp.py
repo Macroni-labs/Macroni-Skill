@@ -114,6 +114,17 @@ class InputValidationTests(unittest.TestCase):
             with self.subTest(operation=operation), self.assertRaises(ToolError):
                 operation()
 
+    def test_click_authorizes_before_initializing_desktop_controller(self):
+        original_security = server._security
+        server._security = SecurityEngine()
+        try:
+            with patch.object(server, "_computer_controller") as controller:
+                with self.assertRaises(ToolError):
+                    server.click(10, 10)
+                controller.assert_not_called()
+        finally:
+            server._security = original_security
+
     def test_local_approval_executes_exactly_once(self):
         parameters = {"x": 10, "y": 20, "button": "left", "clicks": 1}
         with TemporaryDirectory() as directory:
