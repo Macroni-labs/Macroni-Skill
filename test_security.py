@@ -43,6 +43,18 @@ class SecurityEngineTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigurationError, "symbolic link"):
                 store.emergency_stopped()
 
+    def test_symlink_database_directory_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "target"
+            target.mkdir()
+            link = Path(directory) / "approvals"
+            link.symlink_to(target, target_is_directory=True)
+            store = ApprovalStore(link / "approvals.sqlite3")
+            with self.assertRaisesRegex(
+                ConfigurationError, "directory must not be a symbolic link"
+            ):
+                store.emergency_stopped()
+
     def test_low_risk_is_allowed_by_default(self):
         engine = SecurityEngine()
         self.assertEqual(
