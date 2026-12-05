@@ -1,23 +1,45 @@
 """Everything that talks to macOS: screenshots, mouse and keyboard control, the front app."""
+
 import time
 
 import numpy as np
 from AppKit import NSWorkspace
 from PIL import Image, ImageGrab
 from pynput import keyboard, mouse
-from Quartz import (CGDataProviderCopyData, CGDisplayCreateImage, CGEventCreateMouseEvent, CGEventPost,
-                    CGEventSetIntegerValueField, CGEventSourceCreate, CGImageGetBytesPerRow,
-                    CGImageGetDataProvider, CGImageGetHeight, CGImageGetWidth, CGMainDisplayID,
-                    kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventMouseMoved,
-                    kCGEventOtherMouseDown, kCGEventOtherMouseUp, kCGEventRightMouseDown,
-                    kCGEventRightMouseUp, kCGEventSourceStateHIDSystemState, kCGHIDEventTap,
-                    kCGMouseButtonCenter, kCGMouseButtonLeft, kCGMouseButtonRight, kCGMouseEventClickState)
+from Quartz import (
+    CGDataProviderCopyData,
+    CGDisplayCreateImage,
+    CGEventCreateMouseEvent,
+    CGEventPost,
+    CGEventSetIntegerValueField,
+    CGEventSourceCreate,
+    CGImageGetBytesPerRow,
+    CGImageGetDataProvider,
+    CGImageGetHeight,
+    CGImageGetWidth,
+    CGMainDisplayID,
+    kCGEventLeftMouseDown,
+    kCGEventLeftMouseUp,
+    kCGEventMouseMoved,
+    kCGEventOtherMouseDown,
+    kCGEventOtherMouseUp,
+    kCGEventRightMouseDown,
+    kCGEventRightMouseUp,
+    kCGEventSourceStateHIDSystemState,
+    kCGHIDEventTap,
+    kCGMouseButtonCenter,
+    kCGMouseButtonLeft,
+    kCGMouseButtonRight,
+    kCGMouseEventClickState,
+)
 
 _mouse, _keys = mouse.Controller(), keyboard.Controller()
 _source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState)
-_BUTTONS = {"left": (kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGMouseButtonLeft),
-            "right": (kCGEventRightMouseDown, kCGEventRightMouseUp, kCGMouseButtonRight),
-            "middle": (kCGEventOtherMouseDown, kCGEventOtherMouseUp, kCGMouseButtonCenter)}
+_BUTTONS = {
+    "left": (kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGMouseButtonLeft),
+    "right": (kCGEventRightMouseDown, kCGEventRightMouseUp, kCGMouseButtonRight),
+    "middle": (kCGEventOtherMouseDown, kCGEventOtherMouseUp, kCGMouseButtonCenter),
+}
 
 
 def target_needs_admin():
@@ -65,7 +87,7 @@ def glide_to(x, y, fast=False):
 def mouse_button(name, down, x, y, clicks=1):
     press, release, button = _BUTTONS.get(name, _BUTTONS["left"])
     if not down:
-        time.sleep(0.05)   # hold the button long enough to count as a click
+        time.sleep(0.05)  # hold the button long enough to count as a click
     _post(press if down else release, x, y, button, clicks)
 
 
