@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import argparse
 import importlib
 import importlib.metadata
 import importlib.util
 import os
 import platform
-from pathlib import Path
 import shutil
 import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from . import __version__
 
@@ -48,7 +48,15 @@ def run_diagnostics() -> tuple[DiagnosticResult, ...]:
     """Report runtime readiness; does not capture screenshots or send input."""
     system = platform.system()
     if system == "Darwin":
-        backend = ("Quartz", "AppKit", "ApplicationServices", "pynput", "PIL", "cv2", "tkinter")
+        backend: tuple[str, ...] = (
+            "Quartz",
+            "AppKit",
+            "ApplicationServices",
+            "pynput",
+            "PIL",
+            "cv2",
+            "tkinter",
+        )
         backend_name = "macOS"
     elif system == "Windows":
         backend = ("pynput", "PIL", "cv2", "tkinter")
@@ -116,19 +124,21 @@ def run_diagnostics() -> tuple[DiagnosticResult, ...]:
             [
                 DiagnosticResult(
                     "Screen Recording permission",
-                    "pass" if (access := _mac_permission(
-                        "Quartz", "CGPreflightScreenCaptureAccess"
-                    )) == "granted"
-                    else "unknown" if access.startswith("unknown")
+                    "pass"
+                    if (access := _mac_permission("Quartz", "CGPreflightScreenCaptureAccess"))
+                    == "granted"
+                    else "unknown"
+                    if access.startswith("unknown")
                     else "fail",
                     access,
                 ),
                 DiagnosticResult(
                     "Accessibility permission",
-                    "pass" if (access := _mac_permission(
-                        "ApplicationServices", "AXIsProcessTrusted"
-                    )) == "granted"
-                    else "unknown" if access.startswith("unknown")
+                    "pass"
+                    if (access := _mac_permission("ApplicationServices", "AXIsProcessTrusted"))
+                    == "granted"
+                    else "unknown"
+                    if access.startswith("unknown")
                     else "fail",
                     access,
                 ),
