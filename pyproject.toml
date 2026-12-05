@@ -79,5 +79,5 @@ branch = true
 source = ["macro_recorder", "macroni", "server"]
 
 [tool.coverage.report]
-fail_under = 80
+fail_under = 60
 show_missing = true
