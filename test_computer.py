@@ -1,4 +1,5 @@
 import unittest
+
 from PIL import Image
 
 from macro_recorder import ComputerController, ConfigurationError, MacroniError
