@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import math
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import RLock
-from collections.abc import Callable
 from typing import Any, TypeVar
 
 from PIL import Image
+
 from macro_recorder import (
     ActionRisk,
     ApprovalStore,
     ComputerController,
+    OperationCancelledError,
+    OperationTimeoutError,
     PendingApproval,
     PermissionDeniedError,
-    SecurityEngine,
     ScreenInfo,
+    SecurityEngine,
     default_state_directory,
     get_primary_screen_size,
 )
@@ -28,6 +33,16 @@ class MacroniOptions:
     """Options for an SDK client."""
 
     approval_database: str | None = None
+    operation_timeout_seconds: float = 30.0
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.operation_timeout_seconds, bool)
+            or not isinstance(self.operation_timeout_seconds, (int, float))
+            or not math.isfinite(self.operation_timeout_seconds)
+            or self.operation_timeout_seconds <= 0
+        ):
+            raise ValueError("operation_timeout_seconds must be a positive finite number")
 
 
 class _Screen:
@@ -69,9 +84,7 @@ class _Mouse:
             lambda: self._client._controller.click(x, y, button),
         )
 
-    def double_click(
-        self, x: float, y: float, approval_token: str | None = None
-    ) -> None:
+    def double_click(self, x: float, y: float, approval_token: str | None = None) -> None:
         self._client._controller.validate_click(x, y, clicks=2)
         self._client._perform(
             "click",
@@ -81,14 +94,10 @@ class _Mouse:
             lambda: self._client._controller.click(x, y, clicks=2),
         )
 
-    def right_click(
-        self, x: float, y: float, approval_token: str | None = None
-    ) -> None:
+    def right_click(self, x: float, y: float, approval_token: str | None = None) -> None:
         self.click(x, y, "right", approval_token)
 
-    def move(
-        self, x: float, y: float, approval_token: str | None = None
-    ) -> None:
+    def move(self, x: float, y: float, approval_token: str | None = None) -> None:
         self._client._controller.validate_coordinate(x, y)
         self._client._perform(
             "move_mouse",
@@ -118,9 +127,7 @@ class _Mouse:
             ActionRisk.HIGH,
             parameters,
             approval_token,
-            lambda: self._client._controller.drag(
-                start_x, start_y, end_x, end_y
-            ),
+            lambda: self._client._controller.drag(start_x, start_y, end_x, end_y),
         )
 
     def scroll(
@@ -167,9 +174,7 @@ class _Keyboard:
             lambda: self._client._controller.press_key(key),
         )
 
-    def hotkey(
-        self, keys: tuple[str, ...], approval_token: str | None = None
-    ) -> None:
+    def hotkey(self, keys: tuple[str, ...], approval_token: str | None = None) -> None:
         self._client._controller.validate_hotkey(keys)
         self._client._perform(
             "hotkey",
@@ -212,6 +217,7 @@ class Macroni:
     ) -> None:
         if controller is not None and (backend is not None or screen_size is not None):
             raise ValueError("provide either controller or backend/screen_size")
+        self.__controller: ComputerController | None = None
         self.config = config or MacroniOptions()
         self._controller = controller
         self._backend = backend
@@ -265,7 +271,7 @@ class Macroni:
         self,
         action: str,
         risk: ActionRisk,
-        parameters: dict[str, object],
+        parameters: Mapping[str, object],
         approval_token: str | None,
         operation: Callable[[], _Result],
     ) -> _Result:
@@ -275,9 +281,18 @@ class Macroni:
                 action,
                 risk,
                 approval_token=approval_token,
-                parameters=parameters,
+                parameters=dict(parameters),
             )
-            return operation()
+            started = time.monotonic()
+            result = operation()
+            elapsed = time.monotonic() - started
+            if self._security.emergency_stopped:
+                raise OperationCancelledError("operation cancelled by emergency stop")
+            if elapsed > self.config.operation_timeout_seconds:
+                raise OperationTimeoutError(
+                    f"operation exceeded {self.config.operation_timeout_seconds:g} seconds"
+                )
+            return result
 
     def request_approval(
         self,
