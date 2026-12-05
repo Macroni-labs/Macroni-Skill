@@ -13,6 +13,8 @@ state; it does not imply that a packaged release has been published.
 - `macroni` and `macroni-approve` command-line entry points.
 - Packaging, architecture, API, integration, installation, security, and troubleshooting
   documentation.
+- GitHub Actions CI and release-artifact validation.
+- Ruff, mypy, pytest/coverage, Bandit, and pip-audit configuration.
 
 ### Preserved capabilities
 
