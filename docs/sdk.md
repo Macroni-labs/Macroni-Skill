@@ -75,6 +75,8 @@ is required. The MCP server never enables that policy.
 `MacroniOptions(approval_database=...)` selects an approval SQLite database path;
 when omitted, Macroni uses the platform application-data directory. `MACRONI_STATE_DIR`
 overrides the parent directory for both MCP and SDK processes.
+`MacroniOptions(operation_timeout_seconds=...)` adds a post-operation deadline check.
+It does not terminate native OS calls already in progress.
 
 Inject `ComputerController` to test without controlling a real desktop:
 

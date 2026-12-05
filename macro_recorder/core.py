@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -26,6 +27,10 @@ class OperationCancelledError(MacroniError):
     """Raised when an operation is cancelled."""
 
 
+class UnsupportedOperationError(MacroniError):
+    """Raised when the active platform cannot implement an operation."""
+
+
 class ExecutionState(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
@@ -45,6 +50,7 @@ class MacroniConfig:
         if (
             isinstance(self.operation_timeout_seconds, bool)
             or not isinstance(self.operation_timeout_seconds, (int, float))
+            or not math.isfinite(self.operation_timeout_seconds)
             or self.operation_timeout_seconds <= 0
         ):
             raise ConfigurationError("operation_timeout_seconds must be a positive number")
@@ -106,9 +112,7 @@ class ExecutionLifecycle:
     def cancel(self) -> None:
         self._transition(ExecutionState.CANCELLED)
 
-    def _transition(
-        self, state: ExecutionState, details: dict[str, Any] | None = None
-    ) -> None:
+    def _transition(self, state: ExecutionState, details: dict[str, Any] | None = None) -> None:
         with self._lock:
             if self._state in (
                 ExecutionState.SUCCEEDED,
@@ -118,11 +122,15 @@ class ExecutionLifecycle:
                 raise OperationCancelledError("a terminal execution cannot be transitioned")
             if state == ExecutionState.RUNNING and self._state != ExecutionState.PENDING:
                 raise MacroniError("only a pending execution can start")
-            if state in (
-                ExecutionState.SUCCEEDED,
-                ExecutionState.FAILED,
-                ExecutionState.CANCELLED,
-            ) and self._state != ExecutionState.RUNNING:
+            if (
+                state
+                in (
+                    ExecutionState.SUCCEEDED,
+                    ExecutionState.FAILED,
+                    ExecutionState.CANCELLED,
+                )
+                and self._state != ExecutionState.RUNNING
+            ):
                 raise MacroniError("only a running execution can finish")
             self._state = state
             self._append(state, details)

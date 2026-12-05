@@ -1,13 +1,13 @@
 import unittest
-from typing import get_type_hints
-from unittest.mock import Mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import get_type_hints
+from unittest.mock import Mock
 
 from PIL import Image
 
-from macroni import Macroni, MacroniOptions, PermissionDeniedError
 from macro_recorder import ApprovalStore, ComputerController, SecurityEngine
+from macroni import Macroni, MacroniOptions, PermissionDeniedError
 
 
 class MockBackend:
@@ -36,6 +36,13 @@ class MockBackend:
 class PublicSDKTests(unittest.TestCase):
     def test_public_sdk_annotations_resolve(self):
         self.assertIn("backend", get_type_hints(Macroni.__init__))
+
+    def test_sdk_options_validate_timeout(self):
+        options = MacroniOptions(operation_timeout_seconds=0.5)
+        self.assertEqual(options.operation_timeout_seconds, 0.5)
+        for timeout in (0, -1, True, float("inf"), float("nan")):
+            with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                MacroniOptions(operation_timeout_seconds=timeout)
 
     def make_client(self, backend=None, security=None):
         backend = backend or MockBackend()

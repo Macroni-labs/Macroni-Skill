@@ -36,6 +36,19 @@ For code changes, also run `python -m py_compile` on modified Python modules and
 `git diff --check`. Update directly related documentation and add focused tests for
 new behavior.
 
+Before submitting, the project quality baseline is:
+
+```bash
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy
+python -m pytest --cov=macro_recorder --cov=macroni --cov=server -v
+python -m bandit -r macro_recorder macroni server.py -ll
+python -m pip_audit
+python -m build
+python -m twine check dist/*
+```
+
 ## Change guidelines
 
 - Keep OS-specific code behind the existing platform backend boundary.

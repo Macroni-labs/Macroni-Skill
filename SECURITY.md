@@ -21,3 +21,8 @@ deployment guidance. Macroni enforces local approval and emergency-stop checks f
 its implemented MCP/SDK actions. It does not provide an application allowlist,
 authenticated operator identity, or protection if an agent can control the local
 approval terminal or run arbitrary programs.
+
+Approval state is protected against symlinks and concurrent replay in the current
+implementation, but it is not an OS security boundary. Use separate OS accounts,
+process isolation, and restricted filesystem permissions for a stronger deployment
+threat model.

@@ -2,10 +2,11 @@ import base64
 import io
 import math
 import os
+import subprocess
 import sys
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import Mock, patch
 
 from mcp import ClientSession
@@ -18,6 +19,17 @@ from macro_recorder import ApprovalStore, SecurityEngine
 
 
 class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_server_help_exits_without_starting_stdio(self):
+        completed = subprocess.run(
+            [sys.executable, "server.py", "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(completed.returncode, 0)
+        self.assertIn("macroni-mcp", completed.stdout)
+
     async def test_tools_are_discoverable_with_typed_button_schema(self):
         parameters = StdioServerParameters(command=sys.executable, args=["server.py"])
         async with stdio_client(parameters) as (read, write):
@@ -102,6 +114,17 @@ class InputValidationTests(unittest.TestCase):
             with self.subTest(operation=operation), self.assertRaises(ToolError):
                 operation()
 
+    def test_click_authorizes_before_initializing_desktop_controller(self):
+        original_security = server._security
+        server._security = SecurityEngine()
+        try:
+            with patch.object(server, "_computer_controller") as controller:
+                with self.assertRaises(ToolError):
+                    server.click(10, 10)
+                controller.assert_not_called()
+        finally:
+            server._security = original_security
+
     def test_local_approval_executes_exactly_once(self):
         parameters = {"x": 10, "y": 20, "button": "left", "clicks": 1}
         with TemporaryDirectory() as directory:
@@ -127,12 +150,16 @@ class InputValidationTests(unittest.TestCase):
 
     def test_permission_and_diagnostics_tools_are_structured(self):
         permissions = server.get_permissions()
-        self.assertEqual(permissions["approval_method"], "interactive local macroni-approve command")
+        self.assertEqual(
+            permissions["approval_method"],
+            "interactive local macroni-approve command",
+        )
         self.assertFalse(permissions["approve_action_available_to_agent"])
         report = server.doctor()
         self.assertIn("diagnostics", report)
-        self.assertTrue(all({"name", "status", "detail"} <= item.keys()
-                            for item in report["diagnostics"]))
+        self.assertTrue(
+            all({"name", "status", "detail"} <= item.keys() for item in report["diagnostics"])
+        )
 
     def test_reference_image_is_decoded(self):
         buffer = io.BytesIO()
@@ -163,8 +190,13 @@ class InputValidationTests(unittest.TestCase):
                 server._validate_click(10, 10, button, 100, 100)
 
         for x, y in (
-            (-1, 0), (100, 10), (10, 100), (math.inf, 10), ("10", 10),
-            (True, 10), (10**10000, 10),
+            (-1, 0),
+            (100, 10),
+            (10, 100),
+            (math.inf, 10),
+            ("10", 10),
+            (True, 10),
+            (10**10000, 10),
         ):
             with self.subTest(x=x, y=y), self.assertRaises(ValueError):
                 server._validate_click(x, y, "left", 100, 100)

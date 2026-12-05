@@ -37,6 +37,9 @@ Macroni provides local computer interaction tools through an MCP server.
 Window enumeration/focusing, application listing/launching, and task/workflow tools
 are not implemented.
 
+Linux desktop operations are unsupported and return a clear platform error rather
+than a successful response.
+
 ## Operating procedure
 
 1. Call `capture_screen` (or legacy `screenshot`) to inspect the current screen.

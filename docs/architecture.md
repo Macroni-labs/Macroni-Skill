@@ -77,6 +77,9 @@ Desktop handlers are synchronous. Current OS APIs cannot safely interrupt an inp
 event already in progress, so MCP cancellation and per-operation hard timeouts are
 not advertised as effective. The server serializes calls but does not guarantee
 recovery from a host process crash in the middle of an OS event.
+Linux is not a desktop backend: `osapi` raises `UnsupportedOperationError` instead
+of invoking an unimplemented or fictitious adapter. MCP and SDK timeout configuration
+checks elapsed time after native calls return; it cannot forcibly terminate blocked native code.
 
 Screenshots and matching target the primary display. The matcher is local image
 template matching, not OCR, accessibility-tree analysis, or semantic UI recognition.

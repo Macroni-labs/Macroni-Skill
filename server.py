@@ -1,28 +1,34 @@
 """MCP stdio server for Macroni's screen, input, security, and diagnostics tools."""
+
+import argparse
 import base64
 import binascii
-from collections.abc import Callable
 import io
 import logging
 import math
 import os
 import sys
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from threading import RLock
-from typing import Literal, TypedDict, TypeAlias
-from typing import TypeVar
+from typing import Literal, TypeAlias, TypeVar, cast
+
+from typing_extensions import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PIL import Image, UnidentifiedImageError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from PIL import Image, UnidentifiedImageError
 
 from macro_recorder import (
     ActionRisk,
     ApprovalStore,
     ComputerController,
     MacroniError,
+    OperationCancelledError,
+    OperationTimeoutError,
     SecurityEngine,
     default_state_directory,
     get_primary_screen_size,
@@ -49,6 +55,17 @@ _security = SecurityEngine(
 _logger = logging.getLogger("macroni.mcp")
 _desktop_lock = RLock()
 _Result = TypeVar("_Result")
+
+
+def _operation_timeout_seconds() -> float:
+    raw = os.environ.get("MACRONI_OPERATION_TIMEOUT_SECONDS", "30")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("MACRONI_OPERATION_TIMEOUT_SECONDS must be a positive number") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError("MACRONI_OPERATION_TIMEOUT_SECONDS must be a positive finite number")
+    return value
 
 
 class CaptureScreenOutput(TypedDict):
@@ -235,7 +252,7 @@ def _computer_controller() -> ComputerController:
 def _execute_action(
     action: str,
     risk: ActionRisk,
-    parameters: dict[str, object],
+    parameters: Mapping[str, object],
     approval_token: str | None,
     operation: Callable[[], _Result],
 ) -> _Result:
@@ -245,13 +262,19 @@ def _execute_action(
                 action,
                 risk,
                 approval_token=approval_token,
-                parameters=parameters,
+                parameters=dict(parameters),
             )
-            return operation()
+            started = time.monotonic()
+            result = operation()
+            elapsed = time.monotonic() - started
+            if _security.emergency_stopped:
+                raise OperationCancelledError("operation cancelled by emergency stop")
+            timeout = _operation_timeout_seconds()
+            if elapsed > timeout:
+                raise OperationTimeoutError(f"operation exceeded {timeout:g} seconds")
+            return result
         except (MacroniError, ValueError, OSError) as exc:
-            _logger.warning(
-                "MCP action %s failed (%s)", action, type(exc).__name__
-            )
+            _logger.warning("MCP action %s failed (%s)", action, type(exc).__name__)
             raise ToolError(str(exc)) from exc
 
 
@@ -316,6 +339,7 @@ def find_element(reference_image_base64: str) -> MatchResult:
     "y": ..} in logical screen coordinates (the same space click() expects), or just
     {"found": false} if it can't be found right now. Reference images must be valid
     base64-encoded images no larger than 10 MiB or 20 megapixels."""
+
     def locate() -> tuple[float, float] | None:
         crop = _b64_to_image(reference_image_base64)
         controller = _computer_controller()
@@ -337,17 +361,19 @@ def click(
     """Click at an exact screen position. Use find_element first if you only have a
     picture of the target, not its exact position -- the screen may have changed.
     Coordinates are logical display points; button must be left, right, or middle."""
-    controller = _computer_controller()
-    _validate_desktop_input(
-        "click", lambda: controller.validate_click(x, y, button)
-    )
     parameters = {"x": x, "y": y, "button": button, "clicks": 1}
+
+    def perform_click() -> None:
+        controller = _computer_controller()
+        _validate_desktop_input("click", lambda: controller.validate_click(x, y, button))
+        controller.click(x, y, button)
+
     _execute_action(
         "click",
         ActionRisk.MEDIUM,
         parameters,
         approval_token,
-        lambda: controller.click(x, y, button),
+        perform_click,
     )
     return f"clicked ({x:.0f}, {y:.0f}) with {button}"
 
@@ -405,14 +431,10 @@ def type_text(text: str, approval_token: str | None = None) -> str:
 
 
 @mcp.tool()
-def double_click(
-    x: float, y: float, approval_token: str | None = None
-) -> ClickOutput:
+def double_click(x: float, y: float, approval_token: str | None = None) -> ClickOutput:
     """Double-click an in-bounds logical screen coordinate."""
     controller = _computer_controller()
-    _validate_desktop_input(
-        "double_click", lambda: controller.validate_click(x, y, "left", 2)
-    )
+    _validate_desktop_input("double_click", lambda: controller.validate_click(x, y, "left", 2))
     parameters = {"x": x, "y": y, "button": "left", "clicks": 2}
     _execute_action(
         "click",
@@ -428,9 +450,7 @@ def double_click(
 def right_click(x: float, y: float, approval_token: str | None = None) -> RightClickOutput:
     """Right-click an in-bounds logical screen coordinate."""
     controller = _computer_controller()
-    _validate_desktop_input(
-        "right_click", lambda: controller.validate_click(x, y, "right")
-    )
+    _validate_desktop_input("right_click", lambda: controller.validate_click(x, y, "right"))
     parameters = {"x": x, "y": y, "button": "right", "clicks": 1}
     _execute_action(
         "click",
@@ -446,9 +466,7 @@ def right_click(x: float, y: float, approval_token: str | None = None) -> RightC
 def move_mouse(x: float, y: float, approval_token: str | None = None) -> MoveOutput:
     """Move the pointer to an in-bounds logical screen coordinate."""
     controller = _computer_controller()
-    _validate_desktop_input(
-        "move_mouse", lambda: controller.validate_coordinate(x, y)
-    )
+    _validate_desktop_input("move_mouse", lambda: controller.validate_coordinate(x, y))
     parameters = {"x": x, "y": y}
     _execute_action(
         "move_mouse",
@@ -500,9 +518,7 @@ def scroll(
 ) -> ScrollOutput:
     """Scroll at an in-bounds logical screen coordinate."""
     controller = _computer_controller()
-    _validate_desktop_input(
-        "scroll", lambda: controller.validate_scroll(x, y, dx, dy)
-    )
+    _validate_desktop_input("scroll", lambda: controller.validate_scroll(x, y, dx, dy))
     parameters = {"x": x, "y": y, "dx": dx, "dy": dy}
     _execute_action(
         "scroll",
@@ -537,9 +553,7 @@ def hotkey(keys: list[str], approval_token: str | None = None) -> HotkeyOutput:
         raise ValueError("keys must be a list of key names")
     key_tuple = tuple(keys)
     controller = _computer_controller()
-    _validate_desktop_input(
-        "hotkey", lambda: controller.validate_hotkey(key_tuple)
-    )
+    _validate_desktop_input("hotkey", lambda: controller.validate_hotkey(key_tuple))
     parameters = {"keys": keys}
     _execute_action(
         "hotkey",
@@ -578,9 +592,7 @@ def get_permissions() -> PermissionsOutput:
 
 
 @mcp.tool()
-def request_approval(
-    action: str, parameters: dict[str, object]
-) -> ApprovalRequestOutput:
+def request_approval(action: str, parameters: dict[str, object]) -> ApprovalRequestOutput:
     """Queue an action for local operator approval; the agent cannot approve it."""
     supported_actions = {
         "click",
@@ -618,60 +630,60 @@ def request_approval(
             _validate_desktop_input(
                 action,
                 lambda: controller.validate_click(
-                    parameters["x"],
-                    parameters["y"],
-                    parameters["button"],
-                    parameters["clicks"],
+                    cast(float, parameters["x"]),
+                    cast(float, parameters["y"]),
+                    cast(str, parameters["button"]),
+                    cast(int, parameters["clicks"]),
                 ),
             )
         elif action == "move_mouse":
             _validate_desktop_input(
                 action,
                 lambda: controller.validate_coordinate(
-                    parameters["x"], parameters["y"]
+                    cast(float, parameters["x"]),
+                    cast(float, parameters["y"]),
                 ),
             )
         elif action == "drag":
             _validate_desktop_input(
                 action,
                 lambda: controller.validate_drag(
-                    parameters["start_x"],
-                    parameters["start_y"],
-                    parameters["end_x"],
-                    parameters["end_y"],
+                    cast(float, parameters["start_x"]),
+                    cast(float, parameters["start_y"]),
+                    cast(float, parameters["end_x"]),
+                    cast(float, parameters["end_y"]),
                 ),
             )
         elif action == "scroll":
             _validate_desktop_input(
                 action,
                 lambda: controller.validate_scroll(
-                    parameters["x"],
-                    parameters["y"],
-                    parameters["dx"],
-                    parameters["dy"],
+                    cast(float, parameters["x"]),
+                    cast(float, parameters["y"]),
+                    cast(float, parameters["dx"]),
+                    cast(float, parameters["dy"]),
                 ),
             )
         elif action == "type_text" and not isinstance(parameters["text"], str):
             raise ToolError("type_text approval text must be a string")
         elif action == "find_and_click":
-            if (
-                not isinstance(parameters["button"], str)
-                or parameters["button"] not in _BUTTONS
-            ):
+            if not isinstance(parameters["button"], str) or parameters["button"] not in _BUTTONS:
                 raise ToolError("button must be one of: left, right, middle")
             _validate_desktop_input(
-                action, lambda: _b64_to_image(parameters["reference_image_base64"])
+                action,
+                lambda: _b64_to_image(cast(str, parameters["reference_image_base64"])),
             )
         elif action == "press_key":
             _validate_desktop_input(
-                action, lambda: controller.validate_key(parameters["key"])
+                action,
+                lambda: controller.validate_key(cast(str, parameters["key"])),
             )
         elif action == "hotkey":
             if not isinstance(parameters["keys"], list):
                 raise ToolError("hotkey approval keys must be a list")
             _validate_desktop_input(
                 action,
-                lambda: controller.validate_hotkey(tuple(parameters["keys"])),
+                lambda: controller.validate_hotkey(tuple(cast(list[str], parameters["keys"]))),
             )
         request = _security.request_approval(action, parameters)
     return {
@@ -700,9 +712,7 @@ def get_audit_log() -> AuditOutput:
             for entry in _security.audit
         ]
     )
-    return {
-        "entries": list(entries)
-    }
+    return {"entries": cast(list[AuditEntryOutput], list(entries))}
 
 
 @mcp.tool()
@@ -716,11 +726,16 @@ def emergency_stop() -> EmergencyStopOutput:
 @mcp.tool()
 def doctor() -> DoctorOutput:
     """Report runtime, backend, and permission readiness without capturing a screen."""
-    return {"diagnostics": diagnostics_as_dict()}
+    return {"diagnostics": cast(list[DiagnosticOutput], diagnostics_as_dict())}
 
 
 def main() -> None:
     """Run the MCP server over stdio."""
+    parser = argparse.ArgumentParser(
+        prog="macroni-mcp",
+        description="Run the Macroni MCP server over stdio.",
+    )
+    parser.parse_args()
     logging.basicConfig(
         level=os.environ.get("MACRONI_LOG_LEVEL", "WARNING").upper(),
         stream=sys.stderr,

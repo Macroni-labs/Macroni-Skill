@@ -58,5 +58,6 @@ class DiagnosticsTests(unittest.TestCase):
                 "Platform backend",
                 "MCP dependency",
                 "MCP server command",
-            } <= results
+            }
+            <= results
         )

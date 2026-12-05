@@ -1,5 +1,6 @@
 """Everything that talks to Windows: screenshots, mouse and keyboard control, the front window.
 Uses only the standard library (ctypes) and pynput, so no extra install is needed on Windows."""
+
 import ctypes
 import ntpath
 import time
@@ -35,7 +36,12 @@ def _process_is_elevated(pid):
         try:
             elevated, size = wintypes.DWORD(), wintypes.DWORD()
             ok = advapi32.GetTokenInformation(
-                token, token_elevation, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size))
+                token,
+                token_elevation,
+                ctypes.byref(elevated),
+                ctypes.sizeof(elevated),
+                ctypes.byref(size),
+            )
             return bool(ok and elevated.value)
         finally:
             kernel32.CloseHandle(token)
@@ -74,8 +80,8 @@ def front_app():
         buf = ctypes.create_unicode_buffer(length + 1)
         _user32.GetWindowTextW(hwnd, buf, length + 1)
         title = buf.value
-    except Exception:
-        pass
+    except (OSError, RuntimeError, AttributeError):
+        title = ""
 
     exe_name = ""
     try:
@@ -87,13 +93,15 @@ def front_app():
             try:
                 path_buf = ctypes.create_unicode_buffer(260)
                 size = wintypes.DWORD(260)
-                ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, path_buf, ctypes.byref(size))
+                ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                    handle, 0, path_buf, ctypes.byref(size)
+                )
                 if ok:
                     exe_name = ntpath.basename(path_buf.value)
             finally:
                 ctypes.windll.kernel32.CloseHandle(handle)
-    except Exception:
-        pass
+    except (OSError, RuntimeError, AttributeError):
+        exe_name = ""
 
     return f"{title} {exe_name}".strip()
 
