@@ -23,7 +23,8 @@ command is currently required.
 In **System Settings → Privacy & Security**, grant the application running the MCP
 server (usually Terminal or the AI agent host) Screen Recording and Accessibility
 permissions. Restart the host after changing permissions. Macroni cannot reliably
-inspect or grant these permissions itself.
+grant these permissions. `macroni doctor` checks the current process's Screen
+Recording and Accessibility status where the platform exposes a permission query.
 
 ## Windows
 
@@ -58,6 +59,13 @@ and operating-system markers live in `pyproject.toml`.
 Run the MCP server directly with `python server.py`, or launch the installed
 `macroni-mcp` command from the active virtual environment. Both use stdio and are
 intended to be started by an MCP client, not used as interactive shell commands.
+The installed `macroni` command runs diagnostics. `macroni-approve` is a separate
+local operator command for reviewing action approvals and resetting the emergency
+stop; it requires an interactive terminal for those operations.
+
+The approval queue/audit SQLite database is placed under the platform application
+data directory. Set `MACRONI_STATE_DIR` to select a private parent directory shared
+by the MCP server and local approval command.
 
 ## Configure a client
 
@@ -78,17 +86,17 @@ to `server.py`.
 
 ## Verify installation
 
-Check that the MCP package and platform dependencies installed:
+Check that the MCP package and platform dependencies installed, then run diagnostics:
 
 ```bash
 python -m pip check
-python -m unittest -v test_mcp
+macroni doctor
+python -m unittest -v
 ```
 
-The tests discover tools and check input validation without capturing the screen or
-sending mouse/keyboard input. To test actual desktop access manually, start Macroni
-from an MCP client and invoke `screenshot` only when the displayed screen is
-appropriate to capture.
+The test suite mocks desktop interaction. The doctor command does not capture screen
+contents. To test actual desktop access manually, start Macroni from an MCP client
+and invoke `capture_screen` only when the displayed screen is appropriate to capture.
 
 ## Uninstall
 

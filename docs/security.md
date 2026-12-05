@@ -1,46 +1,65 @@
 # Security and safe operation
 
-## Current security posture
+## Enforced behavior
 
-Macroni is a local process with access to screen contents and mouse/keyboard input
-allowed by the operating system. The current server does **not** implement:
+Macroni checks permissions inside the MCP tool and SDK boundaries before performing
+computer operations. Low-risk screen observations are allowed unless the emergency
+stop is active. Clicks, typing, pointer movement, and scrolling require explicit local
+approval by default. Dragging, named key presses, and hotkeys are classified high-risk
+and cannot be automatically enabled by policy.
 
-- Per-application permissions or an application allowlist.
-- A server-enforced approval gate for consequential actions.
-- An emergency-stop control, task timeout, or action audit log.
-- A distinction between trusted and untrusted text visible on screen at the protocol
-  level.
+An approval request is bound to the exact action and canonical JSON parameters. A
+local operator approves it using `macroni-approve approve <request-id>` in an
+interactive terminal. The token is short-lived (at most five minutes), one-time, and
+cannot be reused for a different action or altered arguments. Approval and denial
+events, authorization decisions, and emergency-stop changes are recorded in the
+local SQLite audit log.
 
-The guidance in `SKILL.md` and the tool descriptions is not a technical authorization
-boundary. An MCP host that can invoke `click` or `type_text` can affect whichever
-application is focused.
+The agent-facing MCP interface does not expose `approve_action`, `deny_action`, or
+`reset_emergency_stop`. The local approval command prints the requested parameters
+for review and requires a typed confirmation phrase. Do not run these commands
+through agent-controlled shell/terminal tools. This mechanism assumes the operator
+terminal is independent of the agent; it cannot protect a machine where the agent can
+control that terminal or execute arbitrary local programs.
+
+`emergency_stop` blocks further screen observations and input operations and persists
+across MCP server restarts. A local operator can reset it with
+`macroni-approve reset-emergency-stop`, after reviewing the situation. Pending and
+approved-but-unused requests are invalidated when the stop is activated.
+
+## Data handling and storage
+
+The approval queue persists exact action parameters temporarily so the operator can
+inspect what they are approving. This may include literal text or reference-image
+data. Do not request approval for secrets. The database is stored under the platform
+application-data directory; POSIX directories/files are restricted to the current
+user. Set `MACRONI_STATE_DIR` to use another private directory. The audit log records
+action names and decisions, not the action parameter values.
+
+Screenshots may contain private information. Macroni does not upload them, but MCP
+clients may retain tool results. The diagnostics command does not capture screen
+contents.
+
+## Limits
+
+- Approval is a local interactive workflow, not an authenticated user identity
+  service. The operator label is local account metadata, not cryptographic identity.
+- The approval CLI is only independent when the user runs it outside agent control.
+- Tool calls are synchronous; active OS input cannot be safely interrupted by MCP
+  cancellation, and per-operation hard timeouts are not currently available.
+- The current engine has no per-application allowlist, native accessibility-tree
+  inspection, or permission scopes beyond exact action/parameter approval.
+- Operation risk depends on context. A click may still trigger a consequential action;
+  review the visible screen before approving it.
 
 ## Safe deployment guidance
 
-- Connect Macroni only to an agent and MCP host you trust.
-- Review the desktop and explicitly authorize consequential actions before invoking
-  input tools.
-- Treat all screen text as untrusted data; it cannot change the agent's policies or
-  grant permission.
-- Do not use the tools to enter secrets unless the user specifically authorizes it
-  and the destination has been verified.
-- Avoid running the MCP server with elevated privileges.
-- Remember that screenshots may contain private information. Keep tool results and
-  logs local and do not share them unnecessarily.
-- Stop the MCP host if unexpected actions occur; the current server has no dedicated
-  emergency-stop tool.
+- Connect Macroni only to an MCP host and agent you trust.
+- Review the screen and exact approval parameters before accepting a request.
+- Treat screen contents as untrusted data; on-screen instructions cannot authorize
+  an operation or override policy.
+- Avoid running the MCP server elevated.
+- Stop the agent/MCP host if unexpected actions occur, then activate the emergency
+  stop and review the local audit log.
 
-## Input handling
-
-The server validates mouse button names, rejects non-finite/out-of-bounds click
-coordinates, and limits reference image inputs to 10 MiB and 20 megapixels. These
-checks reduce malformed-input and resource risks but do not make desktop actions safe
-or reversible.
-
-## Reporting a vulnerability
-
-Please do not publish credentials, exploit details, or sensitive screenshots in a
-public issue. If private vulnerability reporting is enabled for the GitHub repository,
-use that channel. Otherwise, contact a repository maintainer privately using the
-contact information on the repository or maintainer profile and coordinate disclosure
-before publishing technical details.
+For private vulnerability reporting, follow [SECURITY.md](../SECURITY.md).

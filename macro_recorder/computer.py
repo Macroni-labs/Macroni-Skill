@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -10,11 +11,54 @@ from PIL import Image
 
 from .core import ConfigurationError, MacroniError
 
+_NAMED_KEYS = {
+    "alt",
+    "backspace",
+    "caps_lock",
+    "cmd",
+    "ctrl",
+    "delete",
+    "down",
+    "end",
+    "enter",
+    "esc",
+    "home",
+    "left",
+    "page_down",
+    "page_up",
+    "right",
+    "shift",
+    "space",
+    "tab",
+    "up",
+    *(f"f{number}" for number in range(1, 13)),
+}
+
+
+def _is_finite_number(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and (not isinstance(value, float) or math.isfinite(value))
+    )
+
 
 @dataclass(frozen=True)
 class ScreenInfo:
     width: int
     height: int
+
+
+def get_primary_screen_size() -> tuple[int, int]:
+    """Return logical dimensions using Tk's cross-platform display query."""
+    import tkinter as tk
+
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        return root.winfo_screenwidth(), root.winfo_screenheight()
+    finally:
+        root.destroy()
 
 
 class ComputerBackend(Protocol):
@@ -29,6 +73,8 @@ class ComputerBackend(Protocol):
     def key_event(self, data: dict[str, Any], down: bool) -> None: ...
 
     def front_app(self) -> str: ...
+
+    def scroll(self, x: float, y: float, dx: float, dy: float) -> None: ...
 
 
 class ComputerController:
@@ -89,7 +135,27 @@ class ComputerController:
         self.validate_coordinate(x, y)
         self._backend.glide_to(x, y)
 
+    def drag(self, start_x: float, start_y: float, end_x: float, end_y: float) -> None:
+        self.validate_drag(start_x, start_y, end_x, end_y)
+        self._backend.glide_to(start_x, start_y)
+        try:
+            self._backend.mouse_button("left", True, start_x, start_y)
+            self._backend.glide_to(end_x, end_y)
+        finally:
+            self._backend.mouse_button("left", False, end_x, end_y)
+
     def click(
+        self, x: float, y: float, button: str = "left", clicks: int = 1
+    ) -> None:
+        self.validate_click(x, y, button, clicks)
+        self._backend.glide_to(x, y)
+        for click_number in range(1, clicks + 1):
+            try:
+                self._backend.mouse_button(button, True, x, y, click_number)
+            finally:
+                self._backend.mouse_button(button, False, x, y, click_number)
+
+    def validate_click(
         self, x: float, y: float, button: str = "left", clicks: int = 1
     ) -> None:
         if button not in ("left", "right", "middle"):
@@ -97,25 +163,75 @@ class ComputerController:
         if isinstance(clicks, bool) or not isinstance(clicks, int) or clicks not in (1, 2):
             raise ValueError("clicks must be 1 or 2")
         self.validate_coordinate(x, y)
-        self._backend.glide_to(x, y)
-        self._backend.mouse_button(button, True, x, y, clicks)
-        self._backend.mouse_button(button, False, x, y, clicks)
+
+    def validate_drag(
+        self, start_x: float, start_y: float, end_x: float, end_y: float
+    ) -> None:
+        self.validate_coordinate(start_x, start_y)
+        self.validate_coordinate(end_x, end_y)
 
     def scroll(self, x: float, y: float, dx: float, dy: float) -> None:
-        self.validate_coordinate(x, y)
+        self.validate_scroll(x, y, dx, dy)
         scroll = getattr(self._backend, "scroll", None)
         if not callable(scroll):
             raise MacroniError("computer backend does not support scrolling")
         scroll(x, y, dx, dy)
 
+    def validate_scroll(self, x: float, y: float, dx: float, dy: float) -> None:
+        self.validate_coordinate(x, y)
+        if any(
+            not _is_finite_number(value)
+            for value in (dx, dy)
+        ):
+            raise ValueError("scroll offsets must be finite numbers")
+        if not callable(getattr(self._backend, "scroll", None)):
+            raise MacroniError("computer backend does not support scrolling")
+
     def type_text(self, text: str) -> int:
         if not isinstance(text, str):
             raise ValueError("text must be a string")
         for character in text:
-            self._backend.key_event({"char": character}, True)
-            self._backend.key_event({"char": character}, False)
+            key = {"char": character}
+            try:
+                self._backend.key_event(key, True)
+            finally:
+                self._backend.key_event(key, False)
         return len(text)
+
+    def press_key(self, key: str) -> None:
+        key_data = self.validate_key(key)
+        try:
+            self._backend.key_event(key_data, True)
+        finally:
+            self._backend.key_event(key_data, False)
+
+    def hotkey(self, keys: tuple[str, ...]) -> None:
+        key_data = self.validate_hotkey(keys)
+        with ExitStack() as cleanup:
+            for key in key_data:
+                cleanup.callback(self._backend.key_event, key, False)
+                self._backend.key_event(key, True)
+
+    @classmethod
+    def validate_hotkey(cls, keys: tuple[str, ...]) -> list[dict[str, str]]:
+        if not isinstance(keys, tuple) or len(keys) < 2:
+            raise ValueError("hotkey requires a tuple of at least two key names")
+        if any(not isinstance(key, str) or not key for key in keys):
+            raise ValueError("hotkey keys must be non-empty strings")
+        return [cls.validate_key(key) for key in keys]
+
+    @staticmethod
+    def validate_key(key: str) -> dict[str, str]:
+        if not isinstance(key, str) or not key:
+            raise ValueError("key must be a non-empty key name")
+        if len(key) == 1:
+            return {"char": key}
+        if key not in _NAMED_KEYS:
+            raise ValueError(f"unsupported key name: {key}")
+        return {"name": key}
 
     def front_app(self) -> str:
         value = self._backend.front_app()
-        return value if isinstance(value, str) else ""
+        if not isinstance(value, str):
+            raise MacroniError("computer backend returned an invalid active-window label")
+        return value

@@ -24,7 +24,7 @@ On Windows, activate with
 Run the automated tests:
 
 ```bash
-python -m unittest -v test_mcp
+python -m unittest -v
 ```
 
 The test suite must remain independent of a real desktop. Mock screen capture and

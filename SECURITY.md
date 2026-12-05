@@ -17,5 +17,7 @@ Include the affected commit or version, operating system, and a concise descript
 Do not include real user data or perform destructive tests on a production desktop.
 
 See [docs/security.md](docs/security.md) for the current tool permissions and safe
-deployment guidance. The current server does not enforce approval gates, an
-application allowlist, or an emergency stop.
+deployment guidance. Macroni enforces local approval and emergency-stop checks for
+its implemented MCP/SDK actions. It does not provide an application allowlist,
+authenticated operator identity, or protection if an agent can control the local
+approval terminal or run arbitrary programs.

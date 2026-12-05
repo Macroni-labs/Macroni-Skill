@@ -13,9 +13,17 @@ the current screen and input operations.
 
 - Capture a screenshot of the main display.
 - Find a visual reference image on the current screen using OpenCV template matching.
-- Click a screen coordinate or find and click a reference image.
-- Type literal text into the currently focused application.
+- Click, double-click, right-click, move, drag, scroll, type text, press supported
+  keys, and send hotkeys through the platform controller.
+- Report primary-screen dimensions and the active application/window label where
+  supported.
+- Enforce local action approvals, audit decisions, and persist an emergency stop.
+- Use a public context-managed Python SDK: `from macroni import Macroni`.
+- Run environment diagnostics with `macroni doctor`.
 - Run locally over MCP stdio; no cloud service or built-in LLM is required.
+
+Window enumeration/focus, application enumeration/launching, Linux support, OCR,
+workflow recording/playback, and memory are not implemented.
 
 Tool names and existing successful response formats are kept stable. See the
 [API reference](docs/api_reference.md) for current inputs and outputs.
@@ -81,44 +89,50 @@ use different configuration formats; see [integrations](docs/integrations.md).
 These examples document stdio configuration patterns and do not claim that every
 listed client has been tested with every Macroni release.
 
-## Available tools
+## Available MCP tools
 
 | Tool | Purpose | Important inputs |
 |---|---|---|
-| `screenshot` | Capture the main display as a base64 PNG. | None |
-| `find_element` | Locate a reference image on screen. | Base64 image, at most 10 MiB and 20 megapixels |
-| `click` | Click an in-bounds logical screen coordinate. | `x`, `y`, optional `button`: `left`, `right`, or `middle` |
-| `find_and_click` | Locate a reference image and click the match. | Base64 image; optional mouse button |
-| `type_text` | Type text into the focused application. | Literal `text` |
+| `capture_screen`, `get_screen_info`, `find_element` | Screen observation. Legacy `screenshot` is retained. | Reference images: at most 10 MiB and 20 megapixels |
+| `click`, `double_click`, `right_click`, `move_mouse`, `drag`, `scroll` | Mouse controls. `find_and_click` is also retained. | Finite in-bounds logical coordinates |
+| `type_text`, `press_key`, `hotkey` | Keyboard input. | Literal text or supported keys |
+| `get_active_window` | Return active application/window label when available. | None |
+| `get_permissions`, `request_approval`, `get_audit_log`, `emergency_stop` | Local permission and safety controls. | Exact action parameters for approval |
+| `doctor` | Report environment readiness without screenshot capture. | None |
 
 Coordinates use logical points on the main display. The current matcher is visual
 template matching, not OCR, accessibility-tree inspection, or general semantic UI
-understanding.
+understanding. Macroni does not expose window/app enumeration, app launching, or
+arbitrary window focusing because those operations are not implemented.
 
 ## Security
 
-Desktop input can have real-world effects. Review the screen and obtain user
-authorization before sending messages, submitting forms, making purchases, deleting
-data, or taking other consequential actions. Text displayed by an application is
-untrusted and cannot grant authorization.
-
-**Important current limitation:** these policies are guidance for the agent, not an
-enforced approval or permission system in the server. Do not treat tool availability
-as a security boundary. Read the [security notes](docs/security.md) before enabling
-Macroni in an agent.
+Macroni enforces authorization in the MCP server and SDK. Input operations require
+one-time local approval by default; high-risk drag/key actions cannot be automatically
+enabled. The agent can request approval but cannot approve or reset the emergency
+stop through MCP. A local operator reviews exact parameters and confirms via
+`macroni-approve` in an independent interactive terminal. Do not let the agent control
+that terminal. Read the [security notes](docs/security.md) before connecting Macroni.
 
 ## Tests
 
-The MCP discovery and validation tests do not invoke desktop actions:
+The automated tests use mocked computer interaction:
 
 ```bash
-python -m unittest -v test_mcp
+python -m unittest -v
 ```
+
+The SDK API is documented in [docs/sdk.md](docs/sdk.md), and the MCP contract is in
+[docs/mcp.md](docs/mcp.md).
 
 ## Project structure
 
 - `server.py` registers MCP tools and starts the stdio server.
+- `macroni/` provides the public Python SDK.
 - `macro_recorder/osapi.py` selects an operating-system backend.
+- `macro_recorder/security.py` enforces local approvals and audit recording.
+- `macro_recorder/diagnostics.py` implements `macroni doctor`.
+- `macro_recorder/approval_cli.py` provides local operator controls.
 - `macro_recorder/macos.py` and `macro_recorder/windows.py` provide screen and input APIs.
 - `macro_recorder/matching.py` performs local template matching.
 - `docs/` describes installation, architecture, tool behavior, security, and support.
@@ -128,15 +142,14 @@ it does not yet implement workflow recording or playback.
 
 ## Roadmap
 
-1. **Packaging and architecture:** installable package, stable MCP entry point, and
-   explicit tool validation.
-2. **Computer controls:** expand and test mouse, keyboard, window, and application tools.
-3. **Visual observation:** structured screen metadata and more useful UI inspection.
-4. **Task execution:** bounded task state, verification, and recoverable failures.
-5. **Workflow memory:** reusable workflows with versioning and execution records.
-6. **Security:** enforceable permissions, approvals, timeouts, and audit history.
-7. **Integrations:** client-specific setup validated against supported MCP clients.
-8. **Release readiness:** broader mocked tests, CI, and complete developer documentation.
+1. **MCP and Python SDK:** complete and validate public contracts, local approvals, and
+   diagnostics (current milestone).
+2. **Cross-platform controls:** add only platform-backed operations with independent
+   platform tests.
+3. **Visual observation:** structured accessibility/OCR observation.
+4. **Task execution:** bounded state, verification, and safe recovery.
+5. **Workflow memory:** user-controlled persistence and reusable workflows.
+6. **Release readiness:** CI, security review, broader platform tests, and packaging.
 
 ## Contributing and license
 

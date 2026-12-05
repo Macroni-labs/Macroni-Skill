@@ -7,13 +7,23 @@ state; it does not imply that a packaged release has been published.
 
 ### Added
 
-- An installable Python package with a `macroni-mcp` stdio entry point.
-- MCP input validation for reference images and click coordinates.
+- A public context-managed Python SDK, MCP screen/mouse/keyboard tools, and diagnostics.
+- Local interactive approvals bound to action parameters, one-time tokens, audit events,
+  and a persistent emergency stop.
+- `macroni` and `macroni-approve` command-line entry points.
 - Packaging, architecture, API, integration, installation, security, and troubleshooting
   documentation.
 
-### Existing capabilities
+### Preserved capabilities
 
 - MCP tools for screenshots, local reference-image matching, mouse clicks, and literal
   text input.
 - macOS and Windows desktop backends.
+
+### Limitations
+
+- Window/application enumeration and management are not implemented.
+- MCP handlers are synchronous; active operations cannot be safely interrupted and
+  hard per-operation timeouts are not available.
+- MCP client integration examples have not been independently tested against every
+  listed client.
