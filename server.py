@@ -12,7 +12,9 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from threading import RLock
-from typing import Literal, TypeAlias, TypedDict, TypeVar, cast
+from typing import Literal, TypeAlias, TypeVar, cast
+
+from typing_extensions import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -359,15 +361,19 @@ def click(
     """Click at an exact screen position. Use find_element first if you only have a
     picture of the target, not its exact position -- the screen may have changed.
     Coordinates are logical display points; button must be left, right, or middle."""
-    controller = _computer_controller()
-    _validate_desktop_input("click", lambda: controller.validate_click(x, y, button))
     parameters = {"x": x, "y": y, "button": button, "clicks": 1}
+
+    def perform_click() -> None:
+        controller = _computer_controller()
+        _validate_desktop_input("click", lambda: controller.validate_click(x, y, button))
+        controller.click(x, y, button)
+
     _execute_action(
         "click",
         ActionRisk.MEDIUM,
         parameters,
         approval_token,
-        lambda: controller.click(x, y, button),
+        perform_click,
     )
     return f"clicked ({x:.0f}, {y:.0f}) with {button}"
 
