@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from enum import Enum
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import secrets
 import sqlite3
 import stat
-from threading import Lock
 from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 
 from .core import ConfigurationError, MacroniError
@@ -94,15 +94,31 @@ class ApprovalStore:
     """Private local persistence for approvals granted by an interactive operator."""
 
     def __init__(self, path: str | Path | None = None) -> None:
-        self.path = Path(path) if path is not None else default_state_directory() / "approvals.sqlite3"
+        self.path = (
+            Path(path) if path is not None else default_state_directory() / "approvals.sqlite3"
+        )
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if os.name != "nt":
+            if self.path.is_symlink():
+                raise ConfigurationError("approval database must not be a symbolic link")
+            if self.path.parent.is_symlink():
+                raise ConfigurationError("approval database directory must not be a symbolic link")
             if self.path.parent.stat().st_mode & 0o077:
                 raise ConfigurationError(
                     "approval database directory must not be accessible to group or other users"
                 )
+            if self.path.parent.stat().st_uid != os.geteuid():
+                raise ConfigurationError(
+                    "approval database directory must be owned by the current user"
+                )
+            if self.path.exists():
+                file_stat = self.path.stat(follow_symlinks=False)
+                if not stat.S_ISREG(file_stat.st_mode):
+                    raise ConfigurationError("approval database must be a regular file")
+                if file_stat.st_uid != os.geteuid():
+                    raise ConfigurationError("approval database must be owned by the current user")
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute(
@@ -120,8 +136,7 @@ class ApprovalStore:
             """
         )
         connection.execute(
-            "CREATE TABLE IF NOT EXISTS security_state "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS security_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         )
         connection.execute(
             """
@@ -163,13 +178,15 @@ class ApprovalStore:
                     connection,
                     "emergency_stop" if stopped else "reset_emergency_stop",
                     ActionRisk.HIGH.value,
-                    PermissionDecision.DENIED.value if stopped else PermissionDecision.ALLOWED.value,
+                    (
+                        PermissionDecision.DENIED.value
+                        if stopped
+                        else PermissionDecision.ALLOWED.value
+                    ),
                     "emergency stop activated" if stopped else "reset by local operator",
                 )
 
-    def record_audit(
-        self, action: str, risk: str, decision: str, reason: str
-    ) -> None:
+    def record_audit(self, action: str, risk: str, decision: str, reason: str) -> None:
         with closing(self._connect()) as connection, connection:
             self._record_audit(connection, action, risk, decision, reason)
 
@@ -275,9 +292,7 @@ class ApprovalStore:
             for row in rows
         )
 
-    def approve(
-        self, request_id: str, *, approved_by: str, expires_in_seconds: float
-    ) -> str:
+    def approve(self, request_id: str, *, approved_by: str, expires_in_seconds: float) -> str:
         if not isinstance(approved_by, str) or not approved_by.strip():
             raise ConfigurationError("approved_by must identify the approving operator")
         if (
@@ -329,8 +344,7 @@ class ApprovalStore:
                 (request_id,),
             ).fetchone()
             cursor = connection.execute(
-                "DELETE FROM approval_requests "
-                "WHERE request_id=? AND status='pending'",
+                "DELETE FROM approval_requests WHERE request_id=? AND status='pending'",
                 (request_id,),
             )
             if cursor.rowcount != 1:
@@ -343,9 +357,7 @@ class ApprovalStore:
                 "denied by local operator",
             )
 
-    def consume(
-        self, token: str, action: str, parameters: dict[str, object]
-    ) -> bool | None:
+    def consume(self, token: str, action: str, parameters: dict[str, object]) -> bool | None:
         digest = _parameters_digest(parameters)
         now = datetime.now(timezone.utc)
         with closing(self._connect()) as connection, connection:
@@ -359,16 +371,14 @@ class ApprovalStore:
                 return None
             if datetime.fromisoformat(row["expires_at"]) <= now:
                 connection.execute(
-                    "DELETE FROM approval_requests "
-                    "WHERE request_id=?",
+                    "DELETE FROM approval_requests WHERE request_id=?",
                     (row["request_id"],),
                 )
                 return False
             if row["action"] != action or row["parameters_digest"] != digest:
                 return False
             connection.execute(
-                "DELETE FROM approval_requests "
-                "WHERE request_id=?",
+                "DELETE FROM approval_requests WHERE request_id=?",
                 (row["request_id"],),
             )
             return True
@@ -467,11 +477,7 @@ class SecurityEngine:
         request = self.approval_store.request(
             action.strip(), parameters, expires_in_seconds=expires_in_seconds
         )
-        risk = (
-            ActionRisk.HIGH
-            if action in {"drag", "press_key", "hotkey"}
-            else ActionRisk.MEDIUM
-        )
+        risk = ActionRisk.HIGH if action in {"drag", "press_key", "hotkey"} else ActionRisk.MEDIUM
         with self._lock:
             self._append_audit(
                 action.strip(),
@@ -513,9 +519,7 @@ class SecurityEngine:
                 return self._allow(action, risk)
 
             if approval_token and self.approval_store is not None:
-                consumed = self.approval_store.consume(
-                    approval_token, action, parameters or {}
-                )
+                consumed = self.approval_store.consume(approval_token, action, parameters or {})
                 if consumed is True:
                     return self._allow(action, risk)
                 if consumed is False:
@@ -540,17 +544,13 @@ class SecurityEngine:
             action, risk, approval_token=approval_token, parameters=parameters
         )
         if decision != PermissionDecision.ALLOWED:
-            raise PermissionDeniedError(
-                f"{action} is not authorized: {decision.value}"
-            )
+            raise PermissionDeniedError(f"{action} is not authorized: {decision.value}")
 
     def _allow(self, action: str, risk: ActionRisk) -> PermissionDecision:
         self._append_audit(action, risk, PermissionDecision.ALLOWED, "policy allows operation")
         return PermissionDecision.ALLOWED
 
-    def _deny(
-        self, action: str, risk: ActionRisk, reason: str
-    ) -> PermissionDecision:
+    def _deny(self, action: str, risk: ActionRisk, reason: str) -> PermissionDecision:
         self._append_audit(action, risk, PermissionDecision.DENIED, reason)
         return PermissionDecision.DENIED
 
@@ -573,6 +573,4 @@ class SecurityEngine:
         if len(self._audit) > self.max_audit_items:
             del self._audit[: len(self._audit) - self.max_audit_items]
         if self.approval_store is not None:
-            self.approval_store.record_audit(
-                action, risk.value, decision.value, reason
-            )
+            self.approval_store.record_audit(action, risk.value, decision.value, reason)
