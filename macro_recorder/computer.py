@@ -66,9 +66,7 @@ class ComputerBackend(Protocol):
 
     def glide_to(self, x: float, y: float, fast: bool = False) -> None: ...
 
-    def mouse_button(
-        self, name: str, down: bool, x: float, y: float, clicks: int = 1
-    ) -> None: ...
+    def mouse_button(self, name: str, down: bool, x: float, y: float, clicks: int = 1) -> None: ...
 
     def key_event(self, data: dict[str, Any], down: bool) -> None: ...
 
@@ -144,9 +142,7 @@ class ComputerController:
         finally:
             self._backend.mouse_button("left", False, end_x, end_y)
 
-    def click(
-        self, x: float, y: float, button: str = "left", clicks: int = 1
-    ) -> None:
+    def click(self, x: float, y: float, button: str = "left", clicks: int = 1) -> None:
         self.validate_click(x, y, button, clicks)
         self._backend.glide_to(x, y)
         for click_number in range(1, clicks + 1):
@@ -155,18 +151,14 @@ class ComputerController:
             finally:
                 self._backend.mouse_button(button, False, x, y, click_number)
 
-    def validate_click(
-        self, x: float, y: float, button: str = "left", clicks: int = 1
-    ) -> None:
+    def validate_click(self, x: float, y: float, button: str = "left", clicks: int = 1) -> None:
         if button not in ("left", "right", "middle"):
             raise ValueError("button must be one of: left, right, middle")
         if isinstance(clicks, bool) or not isinstance(clicks, int) or clicks not in (1, 2):
             raise ValueError("clicks must be 1 or 2")
         self.validate_coordinate(x, y)
 
-    def validate_drag(
-        self, start_x: float, start_y: float, end_x: float, end_y: float
-    ) -> None:
+    def validate_drag(self, start_x: float, start_y: float, end_x: float, end_y: float) -> None:
         self.validate_coordinate(start_x, start_y)
         self.validate_coordinate(end_x, end_y)
 
@@ -179,10 +171,7 @@ class ComputerController:
 
     def validate_scroll(self, x: float, y: float, dx: float, dy: float) -> None:
         self.validate_coordinate(x, y)
-        if any(
-            not _is_finite_number(value)
-            for value in (dx, dy)
-        ):
+        if any(not _is_finite_number(value) for value in (dx, dy)):
             raise ValueError("scroll offsets must be finite numbers")
         if not callable(getattr(self._backend, "scroll", None)):
             raise MacroniError("computer backend does not support scrolling")
