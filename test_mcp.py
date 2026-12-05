@@ -2,6 +2,7 @@ import base64
 import io
 import math
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -18,6 +19,17 @@ from macro_recorder import ApprovalStore, SecurityEngine
 
 
 class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_server_help_exits_without_starting_stdio(self):
+        completed = subprocess.run(
+            [sys.executable, "server.py", "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(completed.returncode, 0)
+        self.assertIn("macroni-mcp", completed.stdout)
+
     async def test_tools_are_discoverable_with_typed_button_schema(self):
         parameters = StdioServerParameters(command=sys.executable, args=["server.py"])
         async with stdio_client(parameters) as (read, write):
