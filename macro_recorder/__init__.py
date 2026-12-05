@@ -1,4 +1,6 @@
 """Macroni: record clicks and keys on a Mac and replay them, even after a window moves."""
+
+from .computer import ComputerController, ScreenInfo, get_primary_screen_size
 from .core import (
     ConfigurationError,
     ExecutionLifecycle,
@@ -7,8 +9,8 @@ from .core import (
     MacroniError,
     OperationCancelledError,
     OperationTimeoutError,
+    UnsupportedOperationError,
 )
-from .computer import ComputerController, ScreenInfo, get_primary_screen_size
 from .security import (
     ActionRisk,
     ApprovalGrant,
@@ -31,6 +33,7 @@ __all__ = [
     "MacroniError",
     "OperationCancelledError",
     "OperationTimeoutError",
+    "UnsupportedOperationError",
     "ComputerController",
     "ScreenInfo",
     "get_primary_screen_size",
