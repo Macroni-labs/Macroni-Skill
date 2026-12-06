@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -15,14 +16,27 @@ from macro_recorder import (
     ActionRisk,
     ApprovalStore,
     ComputerController,
+    MacOSAccessibilityProvider,
+    OpenCVUIDetector,
     OperationCancelledError,
     OperationTimeoutError,
     PendingApproval,
     PermissionDeniedError,
     ScreenInfo,
     SecurityEngine,
+    StaleElementError,
+    UnsupportedAccessibilityProvider,
+    VisionEngine,
     default_state_directory,
     get_primary_screen_size,
+)
+from macro_recorder.vision import (
+    ElementMatch,
+    Observation,
+    ScreenChange,
+    TesseractOCRProvider,
+    UIElement,
+    VisionConfig,
 )
 
 _Result = TypeVar("_Result")
@@ -34,6 +48,10 @@ class MacroniOptions:
 
     approval_database: str | None = None
     operation_timeout_seconds: float = 30.0
+    ocr_provider: Any | None = None
+    accessibility_provider: Any | None = None
+    external_vision_provider: Any | None = None
+    vision_config: VisionConfig | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -199,6 +217,145 @@ class _Windows:
         )
 
 
+class _Vision:
+    def __init__(self, client: Macroni) -> None:
+        self._client = client
+        self._engine: VisionEngine | None = None
+
+    @property
+    def engine(self) -> VisionEngine:
+        if self._engine is None:
+            ocr = (
+                self._client.config.ocr_provider
+                if self._client.config.ocr_provider is not None
+                else TesseractOCRProvider()
+            )
+            if self._client.config.accessibility_provider is not None:
+                accessibility = self._client.config.accessibility_provider
+            elif sys.platform == "darwin":
+                accessibility = MacOSAccessibilityProvider()
+            else:
+                accessibility = UnsupportedAccessibilityProvider()
+            self._engine = VisionEngine(
+                self._client._controller,
+                ocr=ocr,
+                accessibility=accessibility,
+                detector=OpenCVUIDetector(),
+                external=self._client.config.external_vision_provider,
+                config=self._client.config.vision_config,
+            )
+        return self._engine
+
+    def observe(self) -> Observation:
+        return self._client._perform(
+            "observe_screen",
+            ActionRisk.LOW,
+            {},
+            None,
+            self.engine.observe,
+        )
+
+    def find_text(self, query: str, limit: int = 20) -> tuple[ElementMatch, ...]:
+        return self._client._perform(
+            "find_text",
+            ActionRisk.LOW,
+            {"query": query, "limit": limit},
+            None,
+            lambda: self.engine.find_text(query, limit),
+        )
+
+    def find_element(self, label: str, limit: int = 20) -> tuple[ElementMatch, ...]:
+        return self._client._perform(
+            "find_element",
+            ActionRisk.LOW,
+            {"label": label, "limit": limit},
+            None,
+            lambda: self.engine.find_element(label, limit),
+        )
+
+    def find_button(self, label: str, limit: int = 20) -> tuple[ElementMatch, ...]:
+        return self._client._perform(
+            "find_button",
+            ActionRisk.LOW,
+            {"label": label, "limit": limit},
+            None,
+            lambda: self.engine.find_button(label, limit),
+        )
+
+    def find_input_field(self, label: str = "", limit: int = 20) -> tuple[ElementMatch, ...]:
+        return self._client._perform(
+            "find_input_field",
+            ActionRisk.LOW,
+            {"label": label, "limit": limit},
+            None,
+            lambda: self.engine.find_input_field(label, limit),
+        )
+
+    def inspect_element(self, element_id: str) -> UIElement:
+        return self._client._perform(
+            "inspect_element",
+            ActionRisk.LOW,
+            {"element_id": element_id},
+            None,
+            lambda: self.engine.inspect_element(element_id),
+        )
+
+    def get_screen_changes(
+        self,
+        previous_observation_id: str | None = None,
+    ) -> tuple[ScreenChange, ...]:
+        return self._client._perform(
+            "get_screen_changes",
+            ActionRisk.LOW,
+            {"previous_observation_id": previous_observation_id},
+            None,
+            lambda: self.engine.get_screen_changes(previous_observation_id),
+        )
+
+    def click_element(self, element_id: str, approval_token: str | None = None) -> UIElement:
+        match = self.engine.resolve_click(element_id)
+        element = match.element
+        if "click" not in element.capabilities:
+            raise ValueError("the resolved element does not support click interaction")
+        parameters = {
+            "element_id": element_id,
+            "observation_id": match.observation.id,
+            "screen_fingerprint": match.observation.fingerprint,
+            "bounds": element.bounds.as_dict(),
+            "center": {"x": element.center.x, "y": element.center.y},
+            "element_type": element.type,
+            "label": element.label,
+            "source": element.source,
+            "button": "left",
+            "clicks": 1,
+        }
+        self._client._perform(
+            "click_element",
+            ActionRisk.MEDIUM,
+            parameters,
+            approval_token,
+            lambda: self._click_verified(match),
+        )
+        return element
+
+    def _click_verified(self, match: ElementMatch) -> None:
+        fresh = self.engine.resolve_click(match.element.id)
+        element = fresh.element
+        if (
+            fresh.observation.fingerprint != match.observation.fingerprint
+            or element.bounds != match.element.bounds
+            or element.label != match.element.label
+            or element.type != match.element.type
+            or element.source != match.element.source
+        ):
+            raise StaleElementError("element changed between approval and execution")
+        self._client._controller.click(
+            element.center.x,
+            element.center.y,
+            "left",
+        )
+
+
 class Macroni:
     """Context-managed typed access to supported Macroni desktop operations.
 
@@ -232,6 +389,7 @@ class Macroni:
         self.mouse = _Mouse(self)
         self.keyboard = _Keyboard(self)
         self.windows = _Windows(self)
+        self.vision = _Vision(self)
         self._closed = False
         self._desktop_lock = RLock()
 
@@ -339,4 +497,8 @@ class Macroni:
             self._security.emergency_stop()
 
 
-__all__ = ["Macroni", "MacroniOptions", "PermissionDeniedError"]
+__all__ = [
+    "Macroni",
+    "MacroniOptions",
+    "PermissionDeniedError",
+]
