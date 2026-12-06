@@ -36,6 +36,15 @@ from macro_recorder import (
     osapi,
 )
 from macro_recorder.diagnostics import diagnostics_as_dict
+from macro_recorder.vision import (
+    MacOSAccessibilityProvider,
+    Observation,
+    StaleElementError,
+    TesseractOCRProvider,
+    UIElement,
+    UnsupportedAccessibilityProvider,
+    VisionEngine,
+)
 
 mcp = MCPServer(
     "macroni-agent-tool",
@@ -55,6 +64,7 @@ _security = SecurityEngine(
 _logger = logging.getLogger("macroni.mcp")
 _desktop_lock = RLock()
 _Result = TypeVar("_Result")
+_vision_engine: VisionEngine | None = None
 
 
 def _operation_timeout_seconds() -> float:
@@ -189,6 +199,47 @@ class EmergencyStopOutput(TypedDict):
     stopped: bool
 
 
+class TextRegionOutput(TypedDict):
+    text: str
+    bounds: dict[str, float]
+    confidence: float
+
+
+class ElementOutput(TypedDict):
+    id: str
+    type: str
+    label: str
+    bounds: dict[str, float]
+    center: dict[str, float]
+    confidence: float
+    source: str
+    capabilities: list[str]
+    description: str
+
+
+class ObservationOutput(TypedDict):
+    id: str
+    timestamp: str
+    fingerprint: str
+    screen: dict[str, object]
+    elements: list[ElementOutput]
+    text: list[TextRegionOutput]
+    source_status: list[str]
+
+
+class ElementMatchOutput(TypedDict):
+    element: ElementOutput
+    observation_id: str
+    ambiguous: bool
+
+
+class ChangeOutput(TypedDict):
+    kind: str
+    bounds: dict[str, float]
+    confidence: float
+    summary: str
+
+
 _MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_REFERENCE_IMAGE_PIXELS = 20_000_000
 _BUTTONS = ("left", "right", "middle")
@@ -286,6 +337,63 @@ def _validate_desktop_input(action: str, validate: Callable[[], object]) -> None
         raise ToolError(str(exc)) from exc
 
 
+def _get_vision_engine() -> VisionEngine:
+    global _vision_engine
+    if _vision_engine is None:
+        accessibility = (
+            MacOSAccessibilityProvider()
+            if sys.platform == "darwin"
+            else UnsupportedAccessibilityProvider()
+        )
+        _vision_engine = VisionEngine(
+            _computer_controller(),
+            ocr=TesseractOCRProvider(),
+            accessibility=accessibility,
+        )
+    return _vision_engine
+
+
+def _element_output(element: UIElement) -> ElementOutput:
+    return {
+        "id": element.id,
+        "type": element.type,
+        "label": element.label,
+        "bounds": element.bounds.as_dict(),
+        "center": {"x": element.center.x, "y": element.center.y},
+        "confidence": element.confidence,
+        "source": element.source,
+        "capabilities": list(element.capabilities),
+        "description": element.description,
+    }
+
+
+def _observation_output(observation: Observation) -> ObservationOutput:
+    return {
+        "id": observation.id,
+        "timestamp": observation.timestamp,
+        "fingerprint": observation.fingerprint,
+        "screen": {
+            "logical_width": observation.screen.logical_width,
+            "logical_height": observation.screen.logical_height,
+            "pixel_width": observation.screen.pixel_width,
+            "pixel_height": observation.screen.pixel_height,
+            "scale_x": observation.screen.scale_x,
+            "scale_y": observation.screen.scale_y,
+            "display": observation.screen.display,
+        },
+        "elements": [_element_output(element) for element in observation.elements],
+        "text": [
+            {
+                "text": region.text,
+                "bounds": region.bounds.as_dict(),
+                "confidence": region.confidence,
+            }
+            for region in observation.text
+        ],
+        "source_status": list(observation.source_status),
+    }
+
+
 @mcp.tool()
 def screenshot() -> str:
     """Take a screenshot of the main screen right now. Returns a base64 PNG."""
@@ -345,10 +453,240 @@ def find_element(reference_image_base64: str) -> MatchResult:
         controller = _computer_controller()
         shot = controller.screenshot()
         ev = {"crop": _image_to_b64(crop), "ox": crop.width / 2, "oy": crop.height / 2}
-        return matching.locate(ev, shot, controller.screen.width)
+        return matching.locate(
+            ev,
+            shot,
+            controller.screen.width,
+            controller.screen.height,
+        )
 
     hit = _execute_action("find_element", ActionRisk.LOW, {}, None, locate)
     return {"found": True, "x": hit[0], "y": hit[1]} if hit else {"found": False}
+
+
+@mcp.tool()
+def observe_screen() -> ObservationOutput:
+    """Capture and observe the primary screen using available local providers."""
+    observation = _execute_action(
+        "observe_screen",
+        ActionRisk.LOW,
+        {},
+        None,
+        lambda: _get_vision_engine().observe(),
+    )
+    return _observation_output(observation)
+
+
+@mcp.tool()
+def extract_screen_text(limit: int = 100) -> dict[str, list[TextRegionOutput]]:
+    """Extract OCR text regions when an OCR provider is available."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ToolError("limit must be an integer from 1 to 1000")
+    observation = _execute_action(
+        "extract_screen_text",
+        ActionRisk.LOW,
+        {"limit": limit},
+        None,
+        lambda: _get_vision_engine().observe(),
+    )
+    return {
+        "text": [
+            {
+                "text": region.text,
+                "bounds": region.bounds.as_dict(),
+                "confidence": region.confidence,
+            }
+            for region in observation.text[:limit]
+        ]
+    }
+
+
+@mcp.tool()
+def find_text(query: str, limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+    """Find text regions matching a literal query."""
+    matches = _execute_action(
+        "find_text",
+        ActionRisk.LOW,
+        {"query": query, "limit": limit},
+        None,
+        lambda: _get_vision_engine().find_text(query, limit),
+    )
+    return {
+        "matches": [
+            {
+                "element": _element_output(match.element),
+                "observation_id": match.observation.id,
+                "ambiguous": match.ambiguous,
+            }
+            for match in matches
+        ]
+    }
+
+
+@mcp.tool()
+def find_ui_element(label: str, limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+    """Find UI elements by label or type."""
+    matches = _execute_action(
+        "find_ui_element",
+        ActionRisk.LOW,
+        {"label": label, "limit": limit},
+        None,
+        lambda: _get_vision_engine().find_element(label, limit),
+    )
+    return {
+        "matches": [
+            {
+                "element": _element_output(match.element),
+                "observation_id": match.observation.id,
+                "ambiguous": len(matches) > 1,
+            }
+            for match in matches
+        ]
+    }
+
+
+@mcp.tool()
+def find_button(label: str, limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+    """Find button elements by label."""
+    matches = _execute_action(
+        "find_button",
+        ActionRisk.LOW,
+        {"label": label, "limit": limit},
+        None,
+        lambda: _get_vision_engine().find_button(label, limit),
+    )
+    return {
+        "matches": [
+            {
+                "element": _element_output(match.element),
+                "observation_id": match.observation.id,
+                "ambiguous": len(matches) > 1,
+            }
+            for match in matches
+        ]
+    }
+
+
+@mcp.tool()
+def find_input_field(label: str = "", limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+    """Find text/search fields, optionally filtered by label."""
+    matches = _execute_action(
+        "find_input_field",
+        ActionRisk.LOW,
+        {"label": label, "limit": limit},
+        None,
+        lambda: _get_vision_engine().find_input_field(label, limit),
+    )
+    return {
+        "matches": [
+            {
+                "element": _element_output(match.element),
+                "observation_id": match.observation.id,
+                "ambiguous": len(matches) > 1,
+            }
+            for match in matches
+        ]
+    }
+
+
+@mcp.tool()
+def inspect_element(element_id: str) -> ElementOutput:
+    """Inspect the latest in-memory element result."""
+    element = _execute_action(
+        "inspect_element",
+        ActionRisk.LOW,
+        {"element_id": element_id},
+        None,
+        lambda: _get_vision_engine().inspect_element(element_id),
+    )
+    return _element_output(element)
+
+
+@mcp.tool()
+def get_screen_changes(
+    previous_observation_id: str | None = None,
+) -> dict[str, list[ChangeOutput]]:
+    """Compare the current screen with a previous observation or the latest pair."""
+    changes = _execute_action(
+        "get_screen_changes",
+        ActionRisk.LOW,
+        {"previous_observation_id": previous_observation_id},
+        None,
+        lambda: _get_vision_engine().get_screen_changes(previous_observation_id),
+    )
+    return {
+        "changes": [
+            {
+                "kind": change.kind,
+                "bounds": change.bounds.as_dict(),
+                "confidence": change.confidence,
+                "summary": change.summary,
+            }
+            for change in changes
+        ]
+    }
+
+
+@mcp.tool()
+def compare_screens(previous_observation_id: str) -> dict[str, list[ChangeOutput]]:
+    """Compare the current screen with an explicit prior observation."""
+    return get_screen_changes(previous_observation_id)
+
+
+@mcp.tool()
+def click_element(
+    element_id: str,
+    approval_token: str | None = None,
+) -> ElementOutput:
+    """Re-observe and click an exact, non-ambiguous, in-bounds UI element."""
+    match = _execute_action(
+        "resolve_element",
+        ActionRisk.LOW,
+        {"element_id": element_id},
+        None,
+        lambda: _get_vision_engine().resolve_click(element_id),
+    )
+    element = match.element
+    if "click" not in element.capabilities:
+        raise ToolError("resolved element does not support click interaction")
+    parameters = {
+        "element_id": element_id,
+        "observation_id": match.observation.id,
+        "screen_fingerprint": match.observation.fingerprint,
+        "bounds": element.bounds.as_dict(),
+        "center": {"x": element.center.x, "y": element.center.y},
+        "element_type": element.type,
+        "label": element.label,
+        "source": element.source,
+        "button": "left",
+        "clicks": 1,
+    }
+    _execute_action(
+        "click_element",
+        ActionRisk.MEDIUM,
+        parameters,
+        approval_token,
+        lambda: _click_vision_element(match),
+    )
+    return _element_output(element)
+
+
+def _click_vision_element(match: object) -> None:
+    from macro_recorder.vision import ElementMatch
+
+    typed_match = cast(ElementMatch, match)
+    engine = _get_vision_engine()
+    fresh = engine.resolve_click(typed_match.element.id)
+    element = fresh.element
+    if (
+        fresh.observation.fingerprint != typed_match.observation.fingerprint
+        or element.bounds != typed_match.element.bounds
+        or element.label != typed_match.element.label
+        or element.type != typed_match.element.type
+        or element.source != typed_match.element.source
+    ):
+        raise StaleElementError("element changed between approval and execution")
+    _computer_controller().click(element.center.x, element.center.y, "left")
 
 
 @mcp.tool()
@@ -398,7 +736,12 @@ def find_and_click(
         crop = _b64_to_image(reference_image_base64)
         shot = controller.screenshot()
         ev = {"crop": _image_to_b64(crop), "ox": crop.width / 2, "oy": crop.height / 2}
-        hit_at = matching.locate(ev, shot, controller.screen.width)
+        hit_at = matching.locate(
+            ev,
+            shot,
+            controller.screen.width,
+            controller.screen.height,
+        )
         if not hit_at:
             return {"found": False}
         controller.click(hit_at[0], hit_at[1], button)
@@ -603,6 +946,7 @@ def request_approval(action: str, parameters: dict[str, object]) -> ApprovalRequ
         "scroll",
         "press_key",
         "hotkey",
+        "click_element",
     }
     if not isinstance(action, str) or action not in supported_actions:
         raise ToolError("action is not an approval-supported Macroni operation")
@@ -621,6 +965,18 @@ def request_approval(action: str, parameters: dict[str, object]) -> ApprovalRequ
             "scroll": {"x", "y", "dx", "dy"},
             "press_key": {"key"},
             "hotkey": {"keys"},
+            "click_element": {
+                "element_id",
+                "observation_id",
+                "screen_fingerprint",
+                "bounds",
+                "center",
+                "element_type",
+                "label",
+                "source",
+                "button",
+                "clicks",
+            },
         }[action]
         if parameters.keys() != required_keys:
             raise ToolError(
@@ -684,6 +1040,37 @@ def request_approval(action: str, parameters: dict[str, object]) -> ApprovalRequ
             _validate_desktop_input(
                 action,
                 lambda: controller.validate_hotkey(tuple(cast(list[str], parameters["keys"]))),
+            )
+        elif action == "click_element":
+            for key in ("bounds", "center"):
+                if not isinstance(parameters[key], dict):
+                    raise ToolError(f"{key} must be an object")
+            bounds = cast(dict[str, object], parameters["bounds"])
+            center = cast(dict[str, object], parameters["center"])
+            if set(bounds) != {"x", "y", "width", "height"}:
+                raise ToolError("bounds must contain x, y, width, and height")
+            if set(center) != {"x", "y"}:
+                raise ToolError("center must contain x and y")
+            if not all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                for value in bounds.values()
+            ):
+                raise ToolError("bounds values must be numeric")
+            if not all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                for value in center.values()
+            ):
+                raise ToolError("center values must be numeric")
+            if parameters["button"] != "left" or parameters["clicks"] != 1:
+                raise ToolError("click_element approval must specify one left click")
+            _validate_desktop_input(
+                action,
+                lambda: controller.validate_click(
+                    cast(float, center["x"]),
+                    cast(float, center["y"]),
+                    "left",
+                    1,
+                ),
             )
         request = _security.request_approval(action, parameters)
     return {
