@@ -33,6 +33,7 @@ dev = [
     "ruff>=0.6",
     "twine>=5.1",
 ]
+ocr = ["pytesseract>=0.3.10"]
 
 [project.urls]
 Homepage = "https://github.com/Macroni-labs/Macroni-Skill"

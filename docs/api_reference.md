@@ -28,6 +28,13 @@ objects. All coordinates are logical points on the primary display.
 | Security | `get_audit_log` | Persisted authorization and local approval events. |
 | Security | `emergency_stop` | Stops subsequent observations and input actions; persists across server restarts. |
 | Diagnostics | `doctor` | Environment and permission report; does not capture screen contents. |
+| Vision | `observe_screen` | Capture and combine available local observation providers. |
+| Vision | `extract_screen_text` | Return OCR text regions where an OCR provider is available. |
+| Vision | `find_text` | Match text by literal substring. |
+| Vision | `find_ui_element`, `find_button`, `find_input_field` | Match typed UI elements with ambiguity metadata. |
+| Vision | `inspect_element` | Inspect the latest in-memory element by observation-local ID. |
+| Vision | `get_screen_changes`, `compare_screens` | Compare synthetic or successive screenshots. |
+| Vision | `click_element` | Re-observe and require parameter-bound approval before clicking. |
 
 Window enumeration/focusing, application enumeration/launching, workflow tools, and
 vision/OCR are not implemented and are not registered.

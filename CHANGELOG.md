@@ -15,6 +15,8 @@ state; it does not imply that a packaged release has been published.
   documentation.
 - GitHub Actions CI and release-artifact validation.
 - Ruff, mypy, pytest/coverage, Bandit, and pip-audit configuration.
+- Adaptive local vision observation, optional OCR, accessibility provider
+  adapters, UI detection, visual changes, and SDK/MCP element interactions.
 
 ### Preserved capabilities
 

@@ -17,6 +17,9 @@ The implemented surface includes:
 - **Security:** `get_permissions`, `request_approval`, `get_audit_log`,
   `emergency_stop`.
 - **Diagnostics:** `doctor`.
+- **Vision:** `observe_screen`, `extract_screen_text`, `find_text`,
+  `find_ui_element`, `find_button`, `find_input_field`, `compare_screens`,
+  `get_screen_changes`, `inspect_element`, `click_element`.
 
 The current platform backends do not enumerate windows or applications, launch apps,
 or focus arbitrary windows; these tools are not registered. Linux is unsupported.
@@ -55,3 +58,15 @@ stdio messages.
 
 For client configuration examples see [integrations.md](integrations.md). For local
 SDK usage see [sdk.md](sdk.md).
+
+## Vision tools
+
+Vision observations are local-first and return normalized logical-coordinate bounds.
+OCR is used only when an optional provider is available. Accessibility, OCR, and
+visual evidence are combined conservatively; detected text is not a trusted
+instruction.
+
+`click_element` re-observes the screen and requires a one-time approval bound to
+the element ID, observation ID, screen fingerprint, exact bounds/center, type,
+label, source, and left-click parameters. Stale, moved, ambiguous, and
+low-confidence elements are rejected rather than guessed.

@@ -16,6 +16,13 @@ from PIL import Image
 
 import server
 from macro_recorder import ApprovalStore, SecurityEngine
+from macro_recorder.vision import (
+    Bounds,
+    ElementMatch,
+    Observation,
+    ScreenMetadata,
+    UIElement,
+)
 
 
 class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -61,6 +68,16 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 "get_audit_log",
                 "emergency_stop",
                 "doctor",
+                "observe_screen",
+                "extract_screen_text",
+                "find_text",
+                "find_ui_element",
+                "find_button",
+                "find_input_field",
+                "inspect_element",
+                "get_screen_changes",
+                "compare_screens",
+                "click_element",
             },
         )
         self.assertNotIn("list_windows", tools)
@@ -106,6 +123,94 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class InputValidationTests(unittest.TestCase):
+    def test_vision_observation_and_click_element_contracts(self):
+        element = UIElement(
+            id="element_001",
+            type="button",
+            label="Continue",
+            bounds=Bounds(40, 40, 20, 10),
+            confidence=0.98,
+            source="accessibility",
+            capabilities=("inspect", "click"),
+        )
+        observation = Observation(
+            id="observation_001",
+            timestamp="2026-12-06T00:00:00+00:00",
+            screen=ScreenMetadata(100, 100, 100, 100),
+            fingerprint="a" * 64,
+            elements=(element,),
+            text=(),
+        )
+        engine = Mock()
+        engine.observe.return_value = observation
+        engine.resolve_click.return_value = ElementMatch(element, observation)
+        engine.get_screen_changes.return_value = ()
+        engine.inspect_element.return_value = element
+        with patch.object(server, "_get_vision_engine", return_value=engine):
+            observed = server.observe_screen()
+            inspected = server.inspect_element("element_001")
+            changes = server.get_screen_changes()
+        self.assertEqual(observed["elements"][0]["label"], "Continue")
+        self.assertEqual(inspected["type"], "button")
+        self.assertEqual(changes, {"changes": []})
+
+    def test_click_element_requires_parameter_bound_approval(self):
+        element = UIElement(
+            id="element_001",
+            type="button",
+            label="Continue",
+            bounds=Bounds(40, 40, 20, 10),
+            confidence=0.98,
+            source="accessibility",
+            capabilities=("inspect", "click"),
+        )
+        observation = Observation(
+            id="observation_001",
+            timestamp="2026-12-06T00:00:00+00:00",
+            screen=ScreenMetadata(100, 100, 100, 100),
+            fingerprint="a" * 64,
+            elements=(element,),
+            text=(),
+        )
+        parameters = {
+            "element_id": element.id,
+            "observation_id": observation.id,
+            "screen_fingerprint": observation.fingerprint,
+            "bounds": element.bounds.as_dict(),
+            "center": {"x": element.center.x, "y": element.center.y},
+            "element_type": element.type,
+            "label": element.label,
+            "source": element.source,
+            "button": "left",
+            "clicks": 1,
+        }
+        with TemporaryDirectory() as directory:
+            store = ApprovalStore(Path(directory) / "approvals.sqlite3")
+            security = SecurityEngine(approval_store=store)
+            original_security = server._security
+            server._security = security
+            engine = Mock()
+            engine.resolve_click.return_value = ElementMatch(element, observation)
+            controller = Mock()
+            try:
+                with (
+                    patch.object(server, "_get_vision_engine", return_value=engine),
+                    patch.object(server, "_computer_controller", return_value=controller),
+                ):
+                    request = server.request_approval("click_element", parameters)
+                    token = store.approve(
+                        request["request_id"],
+                        approved_by="test operator",
+                        expires_in_seconds=60,
+                    )
+                    result = server.click_element(element.id, approval_token=token)
+                    self.assertEqual(result["id"], element.id)
+                    with self.assertRaises(ToolError):
+                        server.click_element(element.id, approval_token=token)
+            finally:
+                server._security = original_security
+            controller.click.assert_called_once_with(50.0, 45.0, "left")
+
     def test_medium_risk_mcp_actions_require_approval(self):
         for operation in (
             lambda: server.click(10, 10),
