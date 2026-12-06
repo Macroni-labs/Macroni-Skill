@@ -39,6 +39,9 @@ are not implemented.
 
 Linux desktop operations are unsupported and return a clear platform error rather
 than a successful response.
+Vision observations use local screenshot processing, optional Tesseract OCR,
+conservative OpenCV detection, and optional macOS accessibility. No external vision
+provider or semantic model is used by default.
 
 ## Operating procedure
 
