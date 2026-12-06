@@ -49,8 +49,11 @@ contents.
   cancellation, and per-operation hard timeouts are not currently available.
 - A caller with the same OS account can read or replace local user-level state unless
   OS account isolation, filesystem controls, and process separation prevent it.
-- The current engine has no per-application allowlist, native accessibility-tree
-  inspection, or permission scopes beyond exact action/parameter approval.
+- The current engine has no per-application allowlist or permission scopes beyond
+  exact action/parameter approval. A macOS accessibility adapter is present, but
+  native accessibility behavior requires independent host validation.
+- Screenshots and OCR/accessibility text remain local and in memory by default.
+  Vision click approvals store review metadata only, not screenshot or OCR content.
 - Operation risk depends on context. A click may still trigger a consequential action;
   review the visible screen before approving it.
 
