@@ -92,3 +92,27 @@ The synchronous desktop backends do not currently provide safe hard timeouts or
 mid-operation cancellation. The active-window method returns one backend label and is
 not a window-list API. Platform permission checks are described in
 [installation.md](installation.md) and [security.md](security.md).
+
+## Vision API
+
+```python
+with Macroni() as macroni:
+    observation = macroni.vision.observe()
+    buttons = macroni.vision.find_button("Save")
+    if buttons:
+        macroni.vision.click_element(
+            buttons[0].element.id,
+            approval_token=approval_token,
+        )
+```
+
+`observe()` returns typed elements, text regions, screen metadata, and source status.
+Element IDs are valid only for their observation. `click_element()` re-observes and
+rejects stale, moved, ambiguous, or low-confidence elements. It routes the resulting
+left click through the existing medium-risk approval mechanism.
+
+OCR is optional; install `macroni-skill[ocr]` for the Tesseract provider and install
+the Tesseract executable. macOS accessibility is available as a provider adapter,
+but native behavior must be verified against the local host. Windows/Linux native
+accessibility and external vision providers remain unsupported unless explicitly
+implemented and configured.
