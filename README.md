@@ -19,11 +19,14 @@ the current screen and input operations.
   supported.
 - Enforce local action approvals, audit decisions, and persist an emergency stop.
 - Use a public context-managed Python SDK: `from macroni import Macroni`.
+- Observe local screen structure through the public `macroni.vision` namespace.
 - Run environment diagnostics with `macroni doctor`.
 - Run locally over MCP stdio; no cloud service or built-in LLM is required.
 
-Window enumeration/focus, application enumeration/launching, Linux support, OCR,
-workflow recording/playback, and memory are not implemented.
+Window enumeration/focus, application enumeration/launching, Windows/Linux native
+accessibility, semantic/model-based vision, workflow recording/playback, and memory
+are not implemented. Tesseract OCR is optional and macOS accessibility is adapter-backed
+but not independently hardware-validated yet.
 
 ## Compatibility
 
