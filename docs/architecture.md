@@ -33,6 +33,9 @@ and `macroni-approve` for independent local approval and emergency-stop controls
 - `macroni/__init__.py` provides the context-managed public Python SDK.
 - `server.py` registers MCP tools and preserves legacy screenshot/click/text/image
   matching tool behavior while adding structured equivalents and security tools.
+- `macro_recorder/vision/` provides typed observations, provider protocols,
+  coordinate normalization, OCR/adaptor interfaces, visual detection, change
+  detection, and stale-element matching.
 
 ## Approval and execution
 
