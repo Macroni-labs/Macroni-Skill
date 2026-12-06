@@ -5,6 +5,7 @@ Local image matching runs first and needs no internet. If you add your own model
 import base64
 import importlib.util
 import io
+from collections import OrderedDict
 from typing import Any
 
 import cv2
@@ -12,7 +13,8 @@ import numpy as np
 
 CROP_POINTS = 140  # size of the picture saved around every click
 MATCH_MIN = 0.72  # how sure local matching must be (0 to 1)
-_templates: dict[str, Any] = {}
+_templates: OrderedDict[str, Any] = OrderedDict()
+_TEMPLATE_CACHE_LIMIT = 128
 
 
 def b64(img, fmt="PNG", **kw):
@@ -21,23 +23,28 @@ def b64(img, fmt="PNG", **kw):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def locate(ev, shot, screen_w, around=None):
+def locate(ev, shot, screen_w, screen_h=None, around=None):
     """Find the recorded picture on the screen. Returns (x, y) in screen points, or None.
     around=(x, y) searches only near that point, which is much faster."""
     key = hash(ev["crop"])
     if key not in _templates:
         encoded = np.frombuffer(base64.b64decode(ev["crop"]), np.uint8)
         _templates[key] = cv2.imdecode(encoded, cv2.IMREAD_GRAYSCALE)
+        if len(_templates) > _TEMPLATE_CACHE_LIMIT:
+            _templates.popitem(last=False)
+    else:
+        _templates.move_to_end(key)
     tpl = _templates[key]
     if tpl.std() < 3:  # a flat picture would "match" anywhere
         return None
     th, tw = tpl.shape[:2]
-    s = shot.width / screen_w  # pixels per point
+    sx = shot.width / screen_w
+    sy = shot.height / screen_h if screen_h else sx
     ox, oy = ev["ox"], ev["oy"]  # where the click was inside the picture
     x0, y0, x1, y1 = 0, 0, shot.width, shot.height
     if around:
-        pad = int(260 * s)
-        left, top = int(around[0] * s - ox), int(around[1] * s - oy)
+        pad = int(260 * sx)
+        left, top = int(around[0] * sx - ox), int(around[1] * sy - oy)
         x0, y0 = max(left - pad, 0), max(top - pad, 0)
         x1, y1 = min(left + tw + pad, shot.width), min(top + th + pad, shot.height)
         if x1 - x0 < tw or y1 - y0 < th:
@@ -46,7 +53,7 @@ def locate(ev, shot, screen_w, around=None):
     _, score, _, best = cv2.minMaxLoc(cv2.matchTemplate(gray, tpl, cv2.TM_CCOEFF_NORMED))
     if not score >= MATCH_MIN:  # also false when the score is not a number
         return None
-    return (x0 + best[0] + ox) / s, (y0 + best[1] + oy) / s
+    return (x0 + best[0] + ox) / sx, (y0 + best[1] + oy) / sy
 
 
 def load_plugin(path):
@@ -64,6 +71,7 @@ def ask_plugin(plugin, ev, shot, screen_w, screen_h):
     from PIL import Image
 
     crop = Image.open(_io.BytesIO(base64.b64decode(ev["crop"]))).convert("RGB")
-    s = shot.width / screen_w
-    found = plugin.find(crop, shot, (ev["x"] * s, ev["y"] * s))
-    return (found[0] / s, found[1] / s) if found else None
+    sx = shot.width / screen_w
+    sy = shot.height / screen_h
+    found = plugin.find(crop, shot, (ev["x"] * sx, ev["y"] * sy))
+    return (found[0] / sx, found[1] / sy) if found else None
