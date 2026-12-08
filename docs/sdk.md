@@ -93,6 +93,24 @@ mid-operation cancellation. The active-window method returns one backend label a
 not a window-list API. Platform permission checks are described in
 [installation.md](installation.md) and [security.md](security.md).
 
+## Autonomous tasks
+
+```python
+with Macroni() as macroni:
+    task = macroni.tasks.create(
+        "wait 0.01 seconds",
+    )
+    task = macroni.tasks.plan(task.id)
+    task = macroni.tasks.execute(task.id)
+    report = macroni.tasks.report(task.id)
+```
+
+Tasks and reports are process-bound. SDK and MCP entrypoints use separate in-memory
+stores and do not share task IDs across processes. Natural-language planning is
+limited to documented conservative forms; structured plans are required for complex
+dependencies and conditions. Consequential steps require approval tokens by step ID.
+Pause and cancel are cooperative checkpoints; active native calls are not killed.
+
 ## Vision API
 
 ```python

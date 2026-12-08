@@ -20,6 +20,7 @@ the current screen and input operations.
 - Enforce local action approvals, audit decisions, and persist an emergency stop.
 - Use a public context-managed Python SDK: `from macroni import Macroni`.
 - Observe local screen structure through the public `macroni.vision` namespace.
+- Create, plan, execute, pause, resume, cancel, verify, and report multi-step tasks.
 - Run environment diagnostics with `macroni doctor`.
 - Run locally over MCP stdio; no cloud service or built-in LLM is required.
 

@@ -17,6 +17,8 @@ state; it does not imply that a packaged release has been published.
 - Ruff, mypy, pytest/coverage, Bandit, and pip-audit configuration.
 - Adaptive local vision observation, optional OCR, accessibility provider
   adapters, UI detection, visual changes, and SDK/MCP element interactions.
+- Autonomous process-bound task execution with deterministic planning, verification,
+  bounded recovery, pause/resume/cancel, and structured reports.
 
 ### Preserved capabilities
 

@@ -35,9 +35,15 @@ objects. All coordinates are logical points on the primary display.
 | Vision | `inspect_element` | Inspect the latest in-memory element by observation-local ID. |
 | Vision | `get_screen_changes`, `compare_screens` | Compare synthetic or successive screenshots. |
 | Vision | `click_element` | Re-observe and require parameter-bound approval before clicking. |
+| Task | `create_task`, `plan_task` | Create and validate process-bound structured tasks. |
+| Task | `execute_task`, `get_task_status` | Execute and inspect task lifecycle state. |
+| Task | `pause_task`, `resume_task`, `cancel_task` | Cooperatively control task lifecycle. |
+| Task | `verify_task_step` | Re-observe and verify a configured step condition. |
+| Task | `get_task_report` | Return task counts, retries, verification, duration, and failure details. |
 
 Window enumeration/focusing, application enumeration/launching, workflow tools, and
-vision/OCR are not implemented and are not registered.
+workflow memory are not implemented and are not registered. Vision/OCR tools are
+implemented only through the providers and limitations described in this reference.
 
 ## Approval flow
 
