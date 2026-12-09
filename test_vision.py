@@ -95,12 +95,18 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(metadata.scale_y, 2)
 
     def test_optional_providers_report_missing_capabilities(self):
+        from unittest.mock import patch
+
         provider = TesseractOCRProvider()
         self.assertIn(provider.available, (True, False))
         macos = MacOSAccessibilityProvider()
         self.assertIn(macos.available, (True, False))
         with self.assertRaises(ProviderUnavailableError):
-            provider.extract(Image.new("RGB", (10, 10)), ScreenMetadata(10, 10, 10, 10))
+            with patch.dict("sys.modules", {"pytesseract": None}):
+                TesseractOCRProvider().extract(
+                    Image.new("RGB", (10, 10)),
+                    ScreenMetadata(10, 10, 10, 10),
+                )
 
     def test_observe_merges_ocr_and_accessibility_results(self):
         controller, _ = self.make_controller()

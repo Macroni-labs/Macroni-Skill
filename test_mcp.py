@@ -78,6 +78,15 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 "get_screen_changes",
                 "compare_screens",
                 "click_element",
+                "create_task",
+                "plan_task",
+                "execute_task",
+                "get_task_status",
+                "pause_task",
+                "resume_task",
+                "cancel_task",
+                "verify_task_step",
+                "get_task_report",
             },
         )
         self.assertNotIn("list_windows", tools)
@@ -123,6 +132,42 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class InputValidationTests(unittest.TestCase):
+    def test_mcp_task_create_status_and_report_contract(self):
+        executor = Mock()
+        task = Mock()
+        task.id = "task_001"
+        task.description = "observe"
+        task.state.value = "ready"
+        task.current_step_id = None
+        task.created_at = "2026-12-07T00:00:00+00:00"
+        task.updated_at = task.created_at
+        task.started_at = None
+        task.finished_at = None
+        task.retry_count = 0
+        task.error = None
+        task.steps = []
+        task.verification_results = []
+        executor.execute.return_value = task
+        executor.report.return_value = Mock(
+            task_id="task_001",
+            status=Mock(value="ready"),
+            total_steps=0,
+            completed_steps=0,
+            failed_steps=0,
+            skipped_steps=0,
+            retry_count=0,
+            verification_results=(),
+            duration_seconds=0.0,
+            failure=None,
+        )
+        with patch.object(server, "_get_task_executor", return_value=executor):
+            created = server.create_task("observe")
+            status = server.get_task_status(created["id"])
+            report = server.get_task_report(created["id"])
+        self.assertEqual(created["description"], "observe")
+        self.assertEqual(status["id"], created["id"])
+        self.assertEqual(report["task_id"], "task_001")
+
     def test_vision_observation_and_click_element_contracts(self):
         element = UIElement(
             id="element_001",

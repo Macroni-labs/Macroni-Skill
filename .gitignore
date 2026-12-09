@@ -5,3 +5,13 @@ __pycache__/
 .env
 build/
 dist/
+
+# Generated Python package files
+*.egg-info/
+
+# Temporary CI and test logs
+ci-errors.txt
+quality-errors.txt
+ubuntu310-errors.txt
+ubuntu313-errors.txt
+windows-errors.txt
