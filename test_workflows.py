@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -27,6 +28,17 @@ SIMPLE = [
     {"id": "shot", "action": "screenshot"},
     {"id": "pause", "action": "wait", "parameters": {"seconds": 0.01}, "dependencies": ["shot"]},
 ]
+
+
+@contextmanager
+def sqlite_connection(path):
+    """Commit test queries and always release SQLite file handles (including on Windows)."""
+    connection = sqlite3.connect(path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 class Backend:
@@ -70,7 +82,7 @@ class WorkflowTestCase(unittest.TestCase):
 class StorageTests(WorkflowTestCase):
     def test_database_is_created_versioned_and_private(self):
         WorkflowStore(self.db).create_workflow("w", SIMPLE)
-        with sqlite3.connect(self.db) as connection:
+        with sqlite_connection(self.db) as connection:
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
         if os.name != "nt":
             self.assertEqual(Path(self.db).stat().st_mode & 0o077, 0)
@@ -134,7 +146,7 @@ class StorageTests(WorkflowTestCase):
         with self.assertRaises(WorkflowStorageError):
             WorkflowStore(self.db).list_workflows()
         newer = str(Path(self._dir.name) / "newer.sqlite3")
-        with sqlite3.connect(newer) as connection:
+        with sqlite_connection(newer) as connection:
             connection.execute("PRAGMA user_version = 99")
         with self.assertRaisesRegex(WorkflowStorageError, "newer"):
             WorkflowStore(newer).list_workflows()
@@ -176,7 +188,7 @@ class StateSetTests(WorkflowTestCase):
         for state in sorted(ACTIVE_RUN_STATES | TERMINAL_RUN_STATES):
             workflow = store.create_workflow(f"w-{state}", SIMPLE)
             run_id = store.create_run(workflow, None)
-            with sqlite3.connect(self.db) as connection:
+            with sqlite_connection(self.db) as connection:
                 connection.execute("UPDATE runs SET state=? WHERE id=?", (state, run_id))
             if state in ACTIVE_RUN_STATES:
                 with self.assertRaises(WorkflowConflictError, msg=state):
@@ -238,7 +250,7 @@ class ExecutionTests(WorkflowTestCase):
                 "s", [{"id": "f", "action": "find_text", "parameters": {"text": marker}}]
             )
             client.workflows.run("s", {"f": "token-should-not-persist"})
-        with sqlite3.connect(self.db) as connection:
+        with sqlite_connection(self.db) as connection:
             for table in ("runs", "run_steps", "run_verifications", "run_retries"):
                 rows = connection.execute(f"SELECT * FROM {table}").fetchall()  # noqa: S608
                 dump = str(rows)
