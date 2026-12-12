@@ -52,17 +52,23 @@ from macro_recorder.vision import (
     UnsupportedAccessibilityProvider,
     VisionEngine,
 )
+from macro_recorder.workflows import (
+    WorkflowManager,
+    WorkflowRun,
+    WorkflowStore,
+)
 
 mcp = MCPServer(
     "macroni-agent-tool",
-    version="0.1.0",
+    version="0.2.0",
     instructions=(
         "Screen tools capture the primary display and report logical dimensions. "
         "Mouse and keyboard tools perform supported local input. Screen observations "
         "are low risk; input requires a one-time, parameter-bound local operator "
         "approval by default. Agents cannot approve requests or reset the emergency "
         "stop. Use get_permissions, request_approval, get_audit_log, emergency_stop, "
-        "and doctor for security and diagnostics."
+        "and doctor for security and diagnostics. Workflow tools save reusable step lists; "
+        "running one executes it through the same approval-gated task engine."
     ),
 )
 _security = SecurityEngine(
@@ -75,6 +81,7 @@ _vision_engine: VisionEngine | None = None
 _task_store = TaskStore()
 _task_planner = TaskPlanner(_task_store)
 _task_executor: TaskExecutor | None = None
+_workflow_manager: WorkflowManager | None = None
 
 
 def _operation_timeout_seconds() -> float:
@@ -373,6 +380,32 @@ def _get_task_executor() -> TaskExecutor:
             _task_store,
         )
     return _task_executor
+
+
+def _get_workflow_manager() -> WorkflowManager:
+    global _workflow_manager
+    if _workflow_manager is None:
+        _workflow_manager = WorkflowManager(
+            WorkflowStore(),
+            _get_task_executor(),
+            _task_planner,
+            _task_store,
+        )
+    return _workflow_manager
+
+
+def _workflow_tool(call: Callable[[WorkflowManager], _Result]) -> _Result:
+    """Run a workflow operation, converting expected failures to tool errors."""
+    try:
+        return call(_get_workflow_manager())
+    except KeyError as exc:
+        raise ToolError(str(exc.args[0]) if exc.args else "not found") from exc
+    except (ValueError, RuntimeError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _run_output(run: WorkflowRun) -> dict[str, object]:
+    return cast(dict[str, object], run.to_dict())
 
 
 def _task_output(task: Task) -> dict[str, object]:
@@ -1261,6 +1294,114 @@ def get_task_report(task_id: str) -> dict[str, object]:
         return _report_output(_get_task_executor().report(task_id))
     except KeyError as exc:
         raise ToolError(str(exc)) from exc
+
+
+@mcp.tool()
+def create_workflow(
+    name: str,
+    steps: list[dict[str, object]],
+    description: str = "",
+    config: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Save a reusable workflow. Steps use the task step format; tokens are never stored."""
+    return _workflow_tool(lambda m: m.create(name, steps, description, config).to_dict())
+
+
+@mcp.tool()
+def update_workflow(
+    workflow: str,
+    name: str | None = None,
+    description: str | None = None,
+    steps: list[dict[str, object]] | None = None,
+    config: dict[str, object] | None = None,
+    expected_revision: int | None = None,
+) -> dict[str, object]:
+    """Update a saved workflow (by ID or name); pass expected_revision to avoid overwrites."""
+    return _workflow_tool(
+        lambda m: m.update(
+            workflow,
+            name=name,
+            description=description,
+            steps=steps,
+            config=config,
+            expected_revision=expected_revision,
+        ).to_dict()
+    )
+
+
+@mcp.tool()
+def list_workflows(limit: int = 100) -> dict[str, object]:
+    """List saved workflows."""
+    return _workflow_tool(lambda m: {"workflows": [w.to_dict() for w in m.list(limit)]})
+
+
+@mcp.tool()
+def get_workflow(workflow: str) -> dict[str, object]:
+    """Load one workflow definition by ID or name."""
+    return _workflow_tool(lambda m: m.load(workflow).to_dict())
+
+
+@mcp.tool()
+def delete_workflow(
+    workflow: str, confirm: bool = False, delete_history: bool = False
+) -> dict[str, object]:
+    """Delete a workflow. Requires confirm=true; history is kept unless delete_history=true."""
+    _workflow_tool(lambda m: m.delete(workflow, confirm=confirm, delete_history=delete_history))
+    return {"deleted": True}
+
+
+@mcp.tool()
+def run_workflow(
+    workflow: str,
+    approval_tokens: dict[str, str | list[str]] | None = None,
+) -> dict[str, object]:
+    """Run a saved workflow through the task engine; input steps still need approval."""
+    return _workflow_tool(lambda m: _run_output(m.run(workflow, approval_tokens)))
+
+
+@mcp.tool()
+def get_workflow_run(run_id: str) -> dict[str, object]:
+    """Return a workflow run's persisted status, steps, verifications and retries."""
+    return _workflow_tool(lambda m: _run_output(m.status(run_id)))
+
+
+@mcp.tool()
+def pause_workflow_run(run_id: str) -> dict[str, object]:
+    """Request a cooperative pause of a workflow run."""
+    return _workflow_tool(lambda m: _run_output(m.pause(run_id)))
+
+
+@mcp.tool()
+def resume_workflow_run(
+    run_id: str,
+    approval_tokens: dict[str, str | list[str]] | None = None,
+) -> dict[str, object]:
+    """Resume a paused workflow run in this process."""
+    return _workflow_tool(lambda m: _run_output(m.resume(run_id, approval_tokens)))
+
+
+@mcp.tool()
+def cancel_workflow_run(run_id: str) -> dict[str, object]:
+    """Cancel a workflow run at the next step boundary."""
+    return _workflow_tool(lambda m: _run_output(m.cancel(run_id)))
+
+
+@mcp.tool()
+def get_workflow_history(workflow: str | None = None, limit: int = 50) -> dict[str, object]:
+    """List recent workflow runs, optionally for one workflow."""
+    return _workflow_tool(lambda m: {"runs": [run.to_dict() for run in m.history(workflow, limit)]})
+
+
+@mcp.tool()
+def get_workflow_memory(workflow: str) -> dict[str, object]:
+    """Summarise earlier outcomes and recent failures for a workflow."""
+    return _workflow_tool(lambda m: m.memory(workflow))
+
+
+@mcp.tool()
+def clear_workflow_history(workflow: str | None = None, confirm: bool = False) -> dict[str, object]:
+    """Delete finished run history (all, or one workflow). Requires confirm=true."""
+    return _workflow_tool(lambda m: {"deleted_runs": m.clear_history(workflow, confirm=confirm)})
 
 
 @mcp.tool()

@@ -34,8 +34,18 @@ Macroni provides local computer interaction tools through an MCP server.
 - `get_permissions`, `request_approval`, `get_audit_log`, `emergency_stop`.
 - `doctor`: Report environment and detectable permissions without taking a screenshot.
 
-Window enumeration/focusing, application listing/launching, and task/workflow tools
-are not implemented.
+Window enumeration/focusing and application listing/launching are not implemented.
+
+### Workflows
+
+- `create_workflow`, `update_workflow`, `list_workflows`, `get_workflow`, `delete_workflow`:
+  manage saved step lists (see `docs/workflows.md`). Never put secrets or approval tokens
+  in a workflow.
+- `run_workflow`, `get_workflow_run`, `pause_workflow_run`, `resume_workflow_run`,
+  `cancel_workflow_run`: run through the normal task engine; input steps still need a
+  one-time approval token per step.
+- `get_workflow_history`, `get_workflow_memory`, `clear_workflow_history`: inspect or
+  delete stored outcomes. Macroni records outcomes; it does not learn.
 
 Linux desktop operations are unsupported and return a clear platform error rather
 than a successful response.
@@ -45,8 +55,9 @@ provider or semantic model is used by default.
 
 Autonomous tasks are process-bound and use conservative structured planning.
 Write actions remain approval-gated, verification uses fresh observations, retries
-are bounded, and active native calls cannot be forcibly cancelled. Workflow storage
-and general LLM planning are not implemented.
+are bounded, and active native calls cannot be forcibly cancelled. Workflows are
+saved locally in SQLite; interrupted runs are marked, never auto-resumed. General LLM
+planning and recording of user actions are not implemented.
 
 ## Operating procedure
 

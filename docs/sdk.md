@@ -93,6 +93,14 @@ mid-operation cancellation. The active-window method returns one backend label a
 not a window-list API. Platform permission checks are described in
 [installation.md](installation.md) and [security.md](security.md).
 
+## Workflows
+
+`macroni.workflows` exposes `create`, `save`, `load`, `list`, `update`, `delete`, `run`,
+`status`, `pause`, `resume`, `cancel`, `history`, `memory`, `clear_history` and
+`delete_run`. The database opens lazily on first use at
+`MacroniOptions(workflow_database=...)` (default: the Macroni state directory). Runs
+execute through `macroni.tasks`' engine. Full reference: [workflows.md](workflows.md).
+
 ## Autonomous tasks
 
 ```python

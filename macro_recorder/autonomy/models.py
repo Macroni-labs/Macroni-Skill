@@ -24,6 +24,7 @@ class TaskState(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
 
 
 class StepState(str, Enum):
@@ -33,6 +34,19 @@ class StepState(str, Enum):
     FAILED = "failed"
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
+
+
+TERMINAL_TASK_STATES = frozenset(
+    {
+        TaskState.COMPLETED,
+        TaskState.FAILED,
+        TaskState.CANCELLED,
+        TaskState.INTERRUPTED,
+    }
+)
+
+MAX_VERIFICATION_RESULTS = 500
+MAX_RETRY_HISTORY = 50
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,17 @@ class Verification:
         ):
             raise ValueError("element_present requires element_type and label")
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "text": self.text,
+            "element_type": self.element_type,
+            "label": self.label,
+            "timeout_seconds": self.timeout_seconds,
+            "poll_seconds": self.poll_seconds,
+            "confidence": self.confidence,
+        }
+
 
 @dataclass
 class TaskStep:
@@ -102,6 +127,8 @@ class TaskStep:
     error: dict[str, Any] | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    baseline_fingerprint: str | None = None
+    retry_history: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id.strip():
@@ -153,6 +180,17 @@ class Task:
 
     def touch(self) -> None:
         self.updated_at = utc_now()
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.state in TERMINAL_TASK_STATES
+
+    def add_verification_result(self, result: dict[str, Any]) -> None:
+        """Record a verification result, keeping the list bounded."""
+        self.verification_results.append(result)
+        overflow = len(self.verification_results) - MAX_VERIFICATION_RESULTS
+        if overflow > 0:
+            del self.verification_results[:overflow]
 
 
 @dataclass(frozen=True)

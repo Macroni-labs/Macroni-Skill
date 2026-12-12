@@ -45,6 +45,12 @@ from macro_recorder.vision import (
     UIElement,
     VisionConfig,
 )
+from macro_recorder.workflows import (  # noqa: E402
+    Workflow,
+    WorkflowManager,
+    WorkflowRun,
+    WorkflowStore,
+)
 
 _Result = TypeVar("_Result")
 
@@ -58,6 +64,7 @@ class MacroniOptions:
     ocr_provider: Any | None = None
     accessibility_provider: Any | None = None
     external_vision_provider: Any | None = None
+    workflow_database: str | None = None
     vision_config: VisionConfig | None = None
 
     def __post_init__(self) -> None:
@@ -419,6 +426,109 @@ class _Tasks:
         return self._executor.report(task_id)
 
 
+class _Workflows:
+    """Persistent workflows. The database is opened lazily on first use."""
+
+    def __init__(self, client: Macroni) -> None:
+        self._client = client
+        self._manager: WorkflowManager | None = None
+        self._lock = RLock()
+
+    def _mgr(self) -> WorkflowManager:
+        self._client._ensure_open()
+        with self._lock:
+            if self._manager is None:
+                tasks = self._client.tasks
+                self._manager = WorkflowManager(
+                    WorkflowStore(self._client.config.workflow_database),
+                    tasks._executor,
+                    tasks._planner,
+                    tasks._store,
+                )
+            return self._manager
+
+    def create(
+        self,
+        name: str,
+        steps: list[dict[str, Any]],
+        description: str = "",
+        config: dict[str, Any] | None = None,
+    ) -> Workflow:
+        return self._mgr().create(name, steps, description, config)
+
+    def save(
+        self,
+        name: str,
+        steps: list[dict[str, Any]],
+        description: str = "",
+        config: dict[str, Any] | None = None,
+    ) -> Workflow:
+        return self._mgr().save(name, steps, description, config)
+
+    def load(self, workflow: str) -> Workflow:
+        return self._mgr().load(workflow)
+
+    def update(
+        self,
+        workflow: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        steps: list[dict[str, Any]] | None = None,
+        config: dict[str, Any] | None = None,
+        expected_revision: int | None = None,
+    ) -> Workflow:
+        return self._mgr().update(
+            workflow,
+            name=name,
+            description=description,
+            steps=steps,
+            config=config,
+            expected_revision=expected_revision,
+        )
+
+    def delete(self, workflow: str, *, confirm: bool = False, delete_history: bool = False) -> None:
+        self._mgr().delete(workflow, confirm=confirm, delete_history=delete_history)
+
+    def run(
+        self,
+        workflow: str,
+        approval_tokens: dict[str, str | list[str]] | None = None,
+    ) -> WorkflowRun:
+        return self._mgr().run(workflow, approval_tokens)
+
+    def status(self, run_id: str) -> WorkflowRun:
+        return self._mgr().status(run_id)
+
+    def pause(self, run_id: str) -> WorkflowRun:
+        return self._mgr().pause(run_id)
+
+    def resume(
+        self,
+        run_id: str,
+        approval_tokens: dict[str, str | list[str]] | None = None,
+    ) -> WorkflowRun:
+        return self._mgr().resume(run_id, approval_tokens)
+
+    def cancel(self, run_id: str) -> WorkflowRun:
+        return self._mgr().cancel(run_id)
+
+    def history(self, workflow: str | None = None, limit: int = 50) -> tuple[WorkflowRun, ...]:
+        return self._mgr().history(workflow, limit)
+
+    def memory(self, workflow: str) -> dict[str, Any]:
+        return self._mgr().memory(workflow)
+
+    def clear_history(self, workflow: str | None = None, *, confirm: bool = False) -> int:
+        return self._mgr().clear_history(workflow, confirm=confirm)
+
+    def delete_run(self, run_id: str, *, confirm: bool = False) -> None:
+        self._mgr().delete_run(run_id, confirm=confirm)
+
+    def list(self, limit: int = 100) -> tuple[Workflow, ...]:
+        return self._mgr().list(limit)
+
+
 class Macroni:
     """Context-managed typed access to supported Macroni desktop operations.
 
@@ -454,6 +564,7 @@ class Macroni:
         self.windows = _Windows(self)
         self.vision = _Vision(self)
         self.tasks = _Tasks(self)
+        self.workflows = _Workflows(self)
         self._closed = False
         self._desktop_lock = RLock()
 
@@ -567,4 +678,6 @@ __all__ = [
     "PermissionDeniedError",
     "ExecutionReport",
     "Task",
+    "Workflow",
+    "WorkflowRun",
 ]
