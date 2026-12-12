@@ -23,6 +23,10 @@ The implemented surface includes:
 - **Tasks:** `create_task`, `plan_task`, `execute_task`, `get_task_status`,
   `pause_task`, `resume_task`, `cancel_task`, `verify_task_step`,
   `get_task_report`.
+- **Workflows:** `create_workflow`, `update_workflow`, `list_workflows`, `get_workflow`,
+  `delete_workflow`, `run_workflow`, `get_workflow_run`, `pause_workflow_run`,
+  `resume_workflow_run`, `cancel_workflow_run`, `get_workflow_history`,
+  `get_workflow_memory`, `clear_workflow_history`. See [workflows.md](workflows.md).
 
 The current platform backends do not enumerate windows or applications, launch apps,
 or focus arbitrary windows; these tools are not registered. Linux is unsupported.

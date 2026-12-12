@@ -3,7 +3,44 @@
 Notable project changes are recorded here. This file tracks the current development
 state; it does not imply that a packaged release has been published.
 
-## Unreleased
+## 0.2.0 - Unreleased
+
+### Added (Milestones 5 and 6)
+
+- Persistent workflows (SQLite): create, save, load, list, update, delete, run, pause,
+  resume, cancel, execution history and a bounded local "memory" summary, through
+  `Macroni.workflows` and 13 MCP tools. See `docs/workflows.md`.
+- Workflow runs reuse the task engine; approvals, emergency stop and verification apply.
+- Interrupted runs are detected after a restart and marked `interrupted` (never auto-resumed).
+- `TaskExecutor.add_listener`, `TaskStoreFullError`, `PlanValidationError`,
+  `TaskState.INTERRUPTED`, structured verification outcomes
+  (`success`/`failed`/`timeout`/`unavailable`), per-step retry history.
+
+### Fixed (Milestone 5 review blockers)
+
+- Resume: pause is now a request while a task executes; concurrent execute/resume of one
+  task is rejected; resume re-validates dependencies and refuses steps with unknown outcome.
+- Verification: `verify()` no longer raises `TypeError`; `screen_changed`/`screen_unchanged`
+  compare against a baseline observation instead of always succeeding; provider
+  unavailability and timeouts are distinct outcomes; unavailable conditions fail the task
+  instead of silently skipping steps.
+- Cancellation: remaining steps are marked cancelled; cancelled tasks never run or resume.
+- Retry: input actions can no longer be configured to retry (rejected at plan time);
+  security denials are never retried; retry counts are no longer double-counted; reasons
+  are recorded.
+- Malformed plans: all structure, parameter and type errors surface as
+  `PlanValidationError`; the executor re-validates; failed creation leaves no task behind.
+- Emergency stop: an unreadable permission state now fails closed (was fail-open).
+- Task store: bounded (default 1,000), evicts only finished tasks, rejects duplicate IDs,
+  raises `TaskStoreFullError` when full of active tasks.
+
+### Changed
+
+- `previous_succeeded`/`previous_failed` conditions without `step_id` now refer to the
+  step's last dependency (previously they never matched).
+- Retry settings on input actions are rejected at plan time instead of being ignored.
+
+## Earlier unreleased work
 
 ### Added
 

@@ -36,6 +36,8 @@ and `macroni-approve` for independent local approval and emergency-stop controls
 - `macro_recorder/vision/` provides typed observations, provider protocols,
   coordinate normalization, OCR/adaptor interfaces, visual detection, change
   detection, and stale-element matching.
+- `macro_recorder/workflows/` persists workflow definitions and run history in SQLite and
+  runs workflows through the autonomy executor (no separate execution path).
 - `macro_recorder/autonomy/` provides task states, deterministic planning,
   dependency validation, bounded execution, fresh verification, recovery, pause,
   cancel, and structured reports.

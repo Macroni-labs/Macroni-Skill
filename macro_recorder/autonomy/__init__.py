@@ -12,7 +12,8 @@ from .models import (
     Verification,
 )
 from .planner import TaskPlanner
-from .store import TaskStore
+from .store import TaskStore, TaskStoreFullError
+from .validation import PlanValidationError, validate_task
 
 __all__ = [
     "ActionResult",
@@ -25,5 +26,8 @@ __all__ = [
     "TaskState",
     "TaskStep",
     "TaskStore",
+    "TaskStoreFullError",
+    "PlanValidationError",
+    "validate_task",
     "Verification",
 ]

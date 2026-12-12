@@ -56,9 +56,17 @@ contents.
   Vision click approvals store review metadata only, not screenshot or OCR content.
   
 - Autonomous tasks execute only declared step actions and never bypass per-action
-  approval. Task retries do not replay a consumed approval; write-action retries
-  require explicit configuration and a fresh token. Task state is process-bound
-  and not a durable authorization or execution queue.
+  approval. Only read-only actions may be retried; input actions
+  are never retried and plans that try to configure it are rejected. Security denials
+  are never retried. The executor fails closed: if the emergency-stop state cannot be
+  read, execution stops. Task state is process-bound and not a durable authorization
+  or execution queue.
+- Workflows (`macro_recorder/workflows/`) are stored locally in SQLite with a private
+  `0700` directory and `0600` file, symlinks refused, bounded size, and no approval
+  tokens, screenshots or keystroke logs. Step parameters are kept only in the workflow
+  definition you wrote (do not put secrets in `type_text`). Running a workflow needs the
+  same per-action approvals as any task. Deletion tools require `confirm=true`, which
+  guards against accidents but is not an authorization boundary.
 
 - Operation risk depends on context. A click may still trigger a consequential action;
   review the visible screen before approving it.

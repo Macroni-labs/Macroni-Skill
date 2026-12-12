@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 from threading import RLock
 from typing import TYPE_CHECKING, Any
 
-from macro_recorder.core import OperationTimeoutError
+from macro_recorder.core import OperationCancelledError, OperationTimeoutError
+from macro_recorder.security import PermissionDeniedError
 
 from .models import (
+    MAX_RETRY_HISTORY,
     ExecutionReport,
     StepState,
     Task,
@@ -19,21 +23,23 @@ from .models import (
     utc_now,
 )
 from .store import TaskStore
+from .validation import (
+    READ_ONLY_ACTIONS,
+    WRITE_ACTIONS,
+    PlanValidationError,
+    validate_resumable,
+    validate_task,
+)
 
 if TYPE_CHECKING:
     from macroni import Macroni
 
+_logger = logging.getLogger("macroni.autonomy")
 
-READ_ONLY_ACTIONS = {
-    "screenshot",
-    "observe",
-    "find_text",
-    "find_element",
-    "find_button",
-    "find_input_field",
-    "verify",
-    "wait",
-}
+CHANGE_KINDS = frozenset({"screen_changed", "screen_unchanged"})
+_SETTLED_STEP_STATES = {StepState.SUCCEEDED, StepState.SKIPPED}
+
+__all__ = ["READ_ONLY_ACTIONS", "TaskExecutionError", "TaskExecutor"]
 
 
 class TaskExecutionError(RuntimeError):
@@ -46,15 +52,52 @@ class TaskExecutionError(RuntimeError):
 
 
 class TaskExecutor:
-    """Execute validated tasks through the existing Macroni SDK boundaries."""
+    """Execute validated tasks through the existing Macroni SDK boundaries.
+
+    All side effects go through ``client`` (the SDK), so the security engine, approval
+    tokens and emergency stop apply to every action. Execution is synchronous and
+    cooperative: pause and cancel take effect between steps, never in the middle of a
+    native call.
+    """
 
     def __init__(self, client: Macroni, store: TaskStore | None = None) -> None:
         self.client = client
-        self.store = store or TaskStore()
+        self.store = store if store is not None else TaskStore()
         self._lock = RLock()
-        self._executed_steps: dict[str, set[str]] = {}
+        self._active: set[str] = set()
+        self._listeners: list[Callable[[Task], None]] = []
+
+    # ------------------------------------------------------------------ listeners
+
+    def add_listener(self, listener: Callable[[Task], None]) -> None:
+        """Register a callback invoked after each step and state transition."""
+        with self._lock:
+            if listener not in self._listeners:
+                self._listeners.append(listener)
+
+    def remove_listener(self, listener: Callable[[Task], None]) -> None:
+        with self._lock:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+    def _notify(self, task: Task) -> None:
+        with self._lock:
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            try:
+                listener(task)
+            except Exception:  # listeners must never break execution
+                _logger.exception("task listener failed for %s", task.id)
+
+    def is_active(self, task_id: str) -> bool:
+        with self._lock:
+            return task_id in self._active
+
+    # --------------------------------------------------------------------- public
 
     def add(self, task: Task) -> Task:
+        if task.steps:
+            validate_task(task)
         return self.store.add(task)
 
     def execute(
@@ -64,9 +107,13 @@ class TaskExecutor:
     ) -> Task:
         task = self.store.get(task_id)
         with self._lock:
-            if task.state == TaskState.COMPLETED:
-                return task
-            if task.state == TaskState.CANCELLED:
+            if task.id in self._active:
+                raise TaskExecutionError(
+                    "task_already_running",
+                    f"task {task_id} is already executing",
+                    {"task_id": task_id},
+                )
+            if task.state in {TaskState.COMPLETED, TaskState.CANCELLED}:
                 return task
             if task.state not in {TaskState.READY, TaskState.PAUSED}:
                 raise TaskExecutionError(
@@ -74,159 +121,56 @@ class TaskExecutor:
                     f"task cannot execute from state {task.state.value}",
                     {"task_id": task_id, "state": task.state.value},
                 )
-            if task.state == TaskState.PAUSED:
-                task.resume_state = TaskState.RUNNING
+            try:
+                if task.state == TaskState.PAUSED:
+                    validate_resumable(task)
+                else:
+                    validate_task(task)
+            except PlanValidationError as exc:
+                raise TaskExecutionError("invalid_plan", str(exc), {"task_id": task_id}) from exc
+            self._active.add(task.id)
             task.state = TaskState.RUNNING
             task.pause_requested = False
+            task.resume_state = TaskState.RUNNING
             task.started_at = task.started_at or utc_now()
             task.touch()
 
-        previous: dict[str, StepState] = {
-            step.id: (
-                step.state
-                if step.state
-                in {
-                    StepState.SUCCEEDED,
-                    StepState.SKIPPED,
-                    StepState.FAILED,
-                    StepState.CANCELLED,
-                }
-                else StepState.PENDING
-            )
-            for step in task.steps
+        tokens = {
+            key: list(value) if isinstance(value, list) else value
+            for key, value in (approval_tokens or {}).items()
         }
-        loop_count = 0
-        max_steps = max(100, len(task.steps) * 10)
-
-        while True:
-            loop_count += 1
-            if loop_count > max_steps:
-                self._fail(
-                    task,
-                    "execution_loop_limit",
-                    "task exceeded the bounded execution step limit",
-                )
-                break
-            if task.cancel_requested:
-                self._cancel(task)
-                break
-            if task.pause_requested:
-                task.resume_state = TaskState.RUNNING
-                task.state = TaskState.PAUSED
-                task.touch()
-                break
-            if self._emergency_stopped():
-                self._fail(
-                    task,
-                    "emergency_stop",
-                    "Macroni emergency stop is active",
-                )
-                break
-
-            ready = [
-                step
-                for step in task.steps
-                if step.state == StepState.PENDING
-                and all(
-                    previous.get(dependency)
-                    in {StepState.SUCCEEDED, StepState.SKIPPED}
-                    for dependency in step.dependencies
-                )
-            ]
-            if not ready:
-                terminal_pending = [step for step in task.steps if step.state == StepState.PENDING]
-                if not terminal_pending:
-                    failed_steps = [
-                        step
-                        for step in task.steps
-                        if step.state in {StepState.FAILED, StepState.CANCELLED}
-                    ]
-                    if failed_steps:
-                        self._fail(
-                            task,
-                            "step_failed",
-                            f"step {failed_steps[0].id} failed",
-                            step_id=failed_steps[0].id,
-                        )
-                    else:
-                        task.state = TaskState.COMPLETED
-                        task.current_step_id = None
-                        task.finished_at = utc_now()
-                        task.touch()
-                    break
-                if terminal_pending:
-                    blocked = all(
-                        previous.get(dependency)
-                        in {StepState.FAILED, StepState.CANCELLED, StepState.SKIPPED}
-                        for step in terminal_pending
-                        for dependency in step.dependencies
-                    )
-                    if blocked:
-                        self._fail(
-                            task,
-                            "dependency_failed",
-                            "one or more pending steps remain blocked by failed dependencies",
-                        )
-                        break
-                break
-
-            step = ready[0]
-            task.current_step_id = step.id
-            task.touch()
-
-            if not self._condition_satisfied(step, previous):
-                step.state = StepState.SKIPPED
-                step.finished_at = utc_now()
-                previous[step.id] = StepState.SKIPPED
-                task.touch()
-                continue
-
-            result = self._run_step(task, step, approval_tokens or {})
-            previous[step.id] = result
-            if result == StepState.FAILED:
-                if (
-                    step.retry_count < step.max_retries
-                    and step.allow_retry
-                    and step.action in READ_ONLY_ACTIONS
-                ):
-                    step.retry_count += 1
-                    task.retry_count += 1
-                    step.state = StepState.PENDING
-                    step.error = None
-                    step.result = None
-                    task.state = TaskState.RECOVERING
-                    task.touch()
-                    continue
-                self._fail(
-                    task,
-                    "step_failed",
-                    f"step {step.id} failed",
-                    step_id=step.id,
-                )
-                break
-
-            step_states = tuple(previous.get(item.id, item.state) for item in task.steps)
-            if all(
-                state in {StepState.SUCCEEDED, StepState.SKIPPED, StepState.CANCELLED}
-                for state in step_states
-            ):
-                task.state = TaskState.COMPLETED
-                task.current_step_id = None
-                task.finished_at = utc_now()
-                task.touch()
-                break
-
+        try:
+            self._notify(task)
+            self._run_loop(task, tokens)
+        except Exception as exc:
+            # Never leave a task RUNNING after an unexpected engine error.
+            _logger.exception("unexpected executor error for %s", task.id)
+            self._fail(task, "executor_error", f"unexpected executor error: {exc}")
+        finally:
+            with self._lock:
+                self._active.discard(task.id)
+            self._notify(task)
         return task
 
     def pause(self, task_id: str) -> Task:
+        """Request a pause. An executing task pauses at the next step boundary."""
         task = self.store.get(task_id)
         with self._lock:
-            if task.state in {TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED}:
+            if task.is_terminal:
                 return task
-            task.pause_requested = True
-            task.resume_state = TaskState.RUNNING
-            task.state = TaskState.PAUSED
-            task.touch()
+            if task.id in self._active:
+                task.pause_requested = True
+            elif task.state in {TaskState.READY, TaskState.PAUSED}:
+                task.pause_requested = True
+                task.state = TaskState.PAUSED
+                task.touch()
+            else:
+                raise TaskExecutionError(
+                    "invalid_task_state",
+                    f"task cannot pause from state {task.state.value}",
+                    {"task_id": task_id, "state": task.state.value},
+                )
+        self._notify(task)
         return task
 
     def resume(
@@ -234,24 +178,30 @@ class TaskExecutor:
     ) -> Task:
         task = self.store.get(task_id)
         with self._lock:
+            if task.id in self._active:
+                raise TaskExecutionError(
+                    "task_already_running",
+                    f"task {task_id} is still executing; it pauses at the next step boundary",
+                    {"task_id": task_id},
+                )
             if task.state != TaskState.PAUSED:
                 raise TaskExecutionError(
                     "invalid_task_state",
                     f"task cannot resume from state {task.state.value}",
                     {"task_id": task_id, "state": task.state.value},
                 )
-            task.pause_requested = False
-            task.resume_state = TaskState.RUNNING
         return self.execute(task_id, approval_tokens)
 
     def cancel(self, task_id: str) -> Task:
+        """Cancel a task. An executing task stops at the next step boundary."""
         task = self.store.get(task_id)
         with self._lock:
-            if task.state in {TaskState.COMPLETED, TaskState.FAILED}:
+            if task.is_terminal:
                 return task
             task.cancel_requested = True
-            if task.state != TaskState.RUNNING:
+            if task.id not in self._active:
                 self._cancel(task)
+        self._notify(task)
         return task
 
     def verify(self, task_id: str, step_id: str) -> dict[str, Any]:
@@ -269,15 +219,17 @@ class TaskExecutor:
                 f"step {step_id} has no verification specification",
                 {"task_id": task_id, "step_id": step_id},
             )
-        previous_state = task.state
-        task.state = TaskState.VERIFYING
+        if self.is_active(task_id):
+            raise TaskExecutionError(
+                "task_already_running",
+                "cannot verify a step while its task is executing",
+                {"task_id": task_id},
+            )
+        result = self._verify(step.verification, step.baseline_fingerprint)
+        result["step_id"] = step.id
+        task.add_verification_result(result)
         task.touch()
-        try:
-            result = self._verify(step.verification, task)
-            task.verification_results.append(result)
-        finally:
-            task.state = previous_state
-            task.touch()
+        self._notify(task)
         return result
 
     def report(self, task_id: str) -> ExecutionReport:
@@ -285,9 +237,7 @@ class TaskExecutor:
         completed = sum(step.state == StepState.SUCCEEDED for step in task.steps)
         failed = sum(step.state == StepState.FAILED for step in task.steps)
         skipped = sum(step.state == StepState.SKIPPED for step in task.steps)
-        start = task.started_at
         end = task.finished_at or utc_now()
-        duration = self._duration_seconds(start, end)
         return ExecutionReport(
             task_id=task.id,
             status=task.state,
@@ -297,9 +247,138 @@ class TaskExecutor:
             skipped_steps=skipped,
             retry_count=sum(step.retry_count for step in task.steps),
             verification_results=tuple(task.verification_results),
-            duration_seconds=duration,
+            duration_seconds=self._duration_seconds(task.started_at, end),
             failure=task.error,
         )
+
+    # ----------------------------------------------------------------------- loop
+
+    def _run_loop(self, task: Task, tokens: dict[str, str | list[str]]) -> None:
+        by_id = {step.id: step for step in task.steps}
+        iterations = 0
+        max_iterations = max(100, len(task.steps) * 10)
+
+        while True:
+            iterations += 1
+            if iterations > max_iterations:
+                self._fail(
+                    task, "execution_loop_limit", "task exceeded the bounded execution step limit"
+                )
+                return
+            if task.cancel_requested:
+                self._cancel(task)
+                return
+            if task.pause_requested:
+                task.state = TaskState.PAUSED
+                task.resume_state = TaskState.RUNNING
+                task.current_step_id = None
+                task.touch()
+                return
+            if self._emergency_stopped():
+                self._fail(task, "emergency_stop", "Macroni emergency stop is active")
+                self._cancel_pending(task)
+                return
+            task.state = TaskState.RUNNING
+
+            pending = [step for step in task.steps if step.state == StepState.PENDING]
+            if not pending:
+                self._finish(task)
+                return
+            ready = [
+                step
+                for step in pending
+                if all(by_id[dep].state in _SETTLED_STEP_STATES for dep in step.dependencies)
+            ]
+            if not ready:
+                self._fail(
+                    task,
+                    "dependency_failed",
+                    "one or more pending steps remain blocked by failed dependencies",
+                )
+                return
+
+            step = ready[0]
+            task.current_step_id = step.id
+            task.touch()
+
+            try:
+                satisfied = self._condition_satisfied(step, by_id)
+            except TaskExecutionError as exc:
+                step.state = StepState.FAILED
+                step.error = self._structured_error(task, step, exc)
+                step.finished_at = utc_now()
+                self._fail(task, exc.code, str(exc), step_id=step.id)
+                return
+            if not satisfied:
+                step.state = StepState.SKIPPED
+                step.finished_at = utc_now()
+                task.touch()
+                self._notify(task)
+                continue
+
+            result = self._run_step(task, step, tokens)
+            self._notify(task)
+            if result == StepState.FAILED:
+                if self._may_retry(step):
+                    self._record_retry(task, step)
+                    continue
+                self._fail(task, "step_failed", f"step {step.id} failed", step_id=step.id)
+                return
+
+    def _finish(self, task: Task) -> None:
+        failed = [s for s in task.steps if s.state in {StepState.FAILED, StepState.CANCELLED}]
+        if failed:
+            self._fail(task, "step_failed", f"step {failed[0].id} failed", step_id=failed[0].id)
+            return
+        task.state = TaskState.COMPLETED
+        task.current_step_id = None
+        task.pause_requested = False
+        task.finished_at = utc_now()
+        task.touch()
+
+    # -------------------------------------------------------------------- retries
+
+    @staticmethod
+    def _may_retry(step: TaskStep) -> bool:
+        """Retry only explicitly opted-in, read-only steps within their budget."""
+        if step.action not in READ_ONLY_ACTIONS or step.action in WRITE_ACTIONS:
+            return False
+        if not step.allow_retry or step.retry_count >= step.max_retries:
+            return False
+        error = step.error or {}
+        details = error.get("details") or {}
+        if error.get("code") == "emergency_stop" or details.get("security"):
+            return False  # recovery must never retry through a security denial
+        return True
+
+    def _record_retry(self, task: Task, step: TaskStep) -> None:
+        error = step.error or {}
+        step.retry_count += 1
+        task.retry_count += 1
+        step.retry_history.append(
+            {
+                "attempt": step.retry_count,
+                "reason_code": error.get("code"),
+                "reason": error.get("message"),
+                "at": utc_now(),
+            }
+        )
+        del step.retry_history[:-MAX_RETRY_HISTORY]
+        step.state = StepState.PENDING
+        step.error = None
+        step.result = None
+        step.finished_at = None
+        task.state = TaskState.RECOVERING
+        task.touch()
+
+    # ----------------------------------------------------------------------- step
+
+    def _verification_spec(self, step: TaskStep) -> Verification | None:
+        if step.verification is not None:
+            return step.verification
+        if step.action == "verify":
+            return self._verification_from_parameters(step)
+        return None
 
     def _run_step(
         self,
@@ -309,53 +388,49 @@ class TaskExecutor:
     ) -> StepState:
         step.state = StepState.RUNNING
         step.started_at = utc_now()
+        step.baseline_fingerprint = None
         task.state = TaskState.RUNNING
         task.touch()
         started = time.monotonic()
 
         try:
+            spec = self._verification_spec(step)
+            if spec is not None and spec.kind in CHANGE_KINDS:
+                # Capture the "before" evidence prior to any side effect.
+                try:
+                    step.baseline_fingerprint = self.client.vision.observe().fingerprint
+                except Exception as exc:
+                    raise TaskExecutionError(
+                        "verification_unavailable",
+                        f"cannot capture baseline observation: {exc}",
+                    ) from exc
+
             approval_token = self._approval_token(step, approval_tokens)
             result = self._execute_action(step, approval_token)
+            step.result = result
             elapsed = time.monotonic() - started
             if elapsed > step.timeout_seconds:
-                raise OperationTimeoutError(
-                    f"step {step.id} exceeded {step.timeout_seconds:g} seconds"
+                raise TaskExecutionError(
+                    "step_timeout",
+                    f"step {step.id} exceeded {step.timeout_seconds:g} seconds",
+                    {
+                        "side_effect_may_have_occurred": step.action in WRITE_ACTIONS,
+                    },
                 )
-            step.result = result
 
-            if step.action == "verify" and not bool(result.get("succeeded")):
-                step.state = StepState.FAILED
-                step.error = {
-                    "code": "verification_failed",
-                    "message": str(result.get("reason", "verification did not succeed")),
-                    "task_id": task.id,
-                    "step_id": step.id,
-                    "retryable": bool(step.allow_retry),
-                    "details": {},
-                }
-                step.finished_at = utc_now()
-                task.retry_count += 1 if step.allow_retry else 0
-                task.verification_results.append(result)
-                task.touch()
-                return StepState.FAILED
-
-            if step.verification is not None:
+            if step.action == "verify":
+                result["step_id"] = step.id
+                task.add_verification_result(result)
+                if not result.get("succeeded"):
+                    return self._fail_step(task, step, result)
+            elif step.verification is not None:
                 task.state = TaskState.VERIFYING
                 task.touch()
-                verification = self._verify(step.verification)
-                task.verification_results.append(verification)
+                verification = self._verify(step.verification, step.baseline_fingerprint)
+                verification["step_id"] = step.id
+                task.add_verification_result(verification)
                 if not verification["succeeded"]:
-                    step.state = StepState.FAILED
-                    step.error = {
-                        "code": "verification_failed",
-                        "message": verification["reason"],
-                        "task_id": task.id,
-                        "step_id": step.id,
-                        "retryable": step.allow_retry,
-                    }
-                    step.finished_at = utc_now()
-                    task.retry_count += 1 if step.allow_retry else 0
-                    return StepState.FAILED
+                    return self._fail_step(task, step, verification)
 
             step.state = StepState.SUCCEEDED
             step.finished_at = utc_now()
@@ -367,6 +442,21 @@ class TaskExecutor:
             step.finished_at = utc_now()
             task.touch()
             return StepState.FAILED
+
+    def _fail_step(self, task: Task, step: TaskStep, verification: dict[str, Any]) -> StepState:
+        outcome = str(verification.get("outcome", "failed"))
+        step.state = StepState.FAILED
+        step.error = {
+            "code": f"verification_{'failed' if outcome == 'failed' else outcome}",
+            "message": str(verification.get("reason", "verification did not succeed")),
+            "task_id": task.id,
+            "step_id": step.id,
+            "retryable": bool(step.allow_retry and step.retry_count < step.max_retries),
+            "details": {"outcome": outcome},
+        }
+        step.finished_at = utc_now()
+        task.touch()
+        return StepState.FAILED
 
     def _execute_action(self, step: TaskStep, approval_token: str | None) -> dict[str, Any]:
         action = step.action
@@ -488,7 +578,9 @@ class TaskExecutor:
                 time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
             return {"seconds": seconds}
         if action == "verify":
-            result = self._verify(self._verification_from_parameters(step))
+            result = self._verify(
+                self._verification_from_parameters(step), step.baseline_fingerprint
+            )
             return result
         raise TaskExecutionError(
             "unsupported_action",
@@ -510,45 +602,61 @@ class TaskExecutor:
             confidence=float(parameters.get("confidence", 0.50)),
         )
 
-    def _verify(self, verification: Verification) -> dict[str, Any]:
+    def _verify(
+        self, verification: Verification, baseline_fingerprint: str | None = None
+    ) -> dict[str, Any]:
+        """Evaluate a verification against fresh observations.
+
+        The result always carries ``outcome``: ``success``, ``failed``, ``timeout`` or
+        ``unavailable``. Success is reported only when fresh evidence supports it.
+        """
+        kind = verification.kind
+
+        def result(outcome: str, reason: str, observation: Any | None = None) -> dict[str, Any]:
+            data: dict[str, Any] = {
+                "succeeded": outcome == "success",
+                "outcome": outcome,
+                "kind": kind,
+                "reason": reason,
+            }
+            if observation is not None:
+                data["observation_id"] = observation.id
+            return data
+
+        if kind in CHANGE_KINDS and baseline_fingerprint is None:
+            return result("unavailable", "no baseline observation was recorded for comparison")
+
         started = time.monotonic()
         last_reason = "verification did not succeed"
-        while time.monotonic() - started <= verification.timeout_seconds:
-            observation = self.client.vision.observe()
-            if verification.kind == "text_present":
-                present_matches = [
-                    region
-                    for region in observation.text
-                    if verification.text is not None
+        last_outcome = "timeout"
+        while True:
+            try:
+                observation = self.client.vision.observe()
+            except Exception as exc:
+                return result("unavailable", f"vision provider unavailable: {exc}")
+
+            if kind == "text_present":
+                found = any(
+                    verification.text is not None
                     and verification.text.casefold() in region.text.casefold()
                     and region.confidence >= verification.confidence
-                ]
-                if present_matches:
-                    return {
-                        "succeeded": True,
-                        "kind": verification.kind,
-                        "observation_id": observation.id,
-                        "reason": "text found",
-                    }
-                last_reason = "expected text was not found"
-            elif verification.kind == "text_absent":
-                absent_matches = [
-                    region
                     for region in observation.text
-                    if verification.text is not None
+                )
+                if found:
+                    return result("success", "text found", observation)
+                last_reason, last_outcome = "expected text was not found", "timeout"
+            elif kind == "text_absent":
+                present = any(
+                    verification.text is not None
                     and verification.text.casefold() in region.text.casefold()
                     and region.confidence >= verification.confidence
-                ]
-                if not absent_matches:
-                    return {
-                        "succeeded": True,
-                        "kind": verification.kind,
-                        "observation_id": observation.id,
-                        "reason": "unexpected text was absent",
-                    }
-                last_reason = "unexpected text remains visible"
-            elif verification.kind == "element_present":
-                element_matches = [
+                    for region in observation.text
+                )
+                if not present:
+                    return result("success", "unexpected text was absent", observation)
+                last_reason, last_outcome = "unexpected text remains visible", "timeout"
+            elif kind == "element_present":
+                matches = [
                     element
                     for element in observation.elements
                     if element.type == verification.element_type
@@ -556,52 +664,40 @@ class TaskExecutor:
                     and verification.label.casefold() in element.label.casefold()
                     and element.confidence >= verification.confidence
                 ]
-                if len(element_matches) == 1:
-                    return {
-                        "succeeded": True,
-                        "kind": verification.kind,
-                        "observation_id": observation.id,
-                        "reason": "exactly one matching element is visible",
-                    }
-                if len(element_matches) > 1:
-                    last_reason = "matching element is ambiguous"
+                if len(matches) == 1:
+                    return result("success", "exactly one matching element is visible", observation)
+                if len(matches) > 1:
+                    last_reason, last_outcome = "matching element is ambiguous", "failed"
                 else:
-                    last_reason = "matching element was not found"
-            elif verification.kind == "screen_changed":
-                return {
-                    "succeeded": True,
-                    "kind": verification.kind,
-                    "observation_id": observation.id,
-                    "reason": "fresh observation captured",
-                }
-            elif verification.kind == "screen_unchanged":
-                return {
-                    "succeeded": True,
-                    "kind": verification.kind,
-                    "observation_id": observation.id,
-                    "reason": "fresh observation captured",
-                }
-            time.sleep(verification.poll_seconds)
-        return {
-            "succeeded": False,
-            "kind": verification.kind,
-            "reason": last_reason,
-        }
+                    last_reason, last_outcome = "matching element was not found", "timeout"
+            elif kind == "screen_changed":
+                if observation.fingerprint != baseline_fingerprint:
+                    return result("success", "screen differs from the baseline", observation)
+                last_reason, last_outcome = "screen did not change", "timeout"
+            elif kind == "screen_unchanged":
+                if observation.fingerprint != baseline_fingerprint:
+                    return result("failed", "screen changed from the baseline", observation)
+                # Unchanged only counts once the screen stayed identical for the window.
+                if time.monotonic() - started >= verification.timeout_seconds:
+                    return result("success", "screen stayed identical to the baseline", observation)
+                last_reason, last_outcome = "waiting for stability window", "timeout"
 
-    def _condition_satisfied(
-        self,
-        step: TaskStep,
-        previous: dict[str, StepState],
-    ) -> bool:
+            remaining = verification.timeout_seconds - (time.monotonic() - started)
+            if remaining <= 0:
+                return result(last_outcome, last_reason)
+            time.sleep(min(verification.poll_seconds, remaining))
+
+    def _condition_satisfied(self, step: TaskStep, by_id: dict[str, TaskStep]) -> bool:
         if step.condition is None:
             return True
         kind = step.condition["kind"]
-        if kind == "previous_succeeded":
-            step_id = str(step.condition.get("step_id", ""))
-            return previous.get(step_id) == StepState.SUCCEEDED
-        if kind == "previous_failed":
-            step_id = str(step.condition.get("step_id", ""))
-            return previous.get(step_id) == StepState.FAILED
+        if kind in {"previous_succeeded", "previous_failed"}:
+            ref_id = step.condition.get("step_id") or (
+                step.dependencies[-1] if step.dependencies else ""
+            )
+            ref = by_id.get(str(ref_id))
+            wanted = StepState.SUCCEEDED if kind == "previous_succeeded" else StepState.FAILED
+            return ref is not None and ref.state == wanted
         if kind in {"text_visible", "text_not_visible"}:
             verification = Verification(
                 kind="text_present" if kind == "text_visible" else "text_absent",
@@ -609,8 +705,7 @@ class TaskExecutor:
                 timeout_seconds=1.0,
                 poll_seconds=0.25,
             )
-            return self._verify(verification)["succeeded"]
-        if kind == "element_visible":
+        elif kind == "element_visible":
             verification = Verification(
                 kind="element_present",
                 element_type=str(step.condition.get("element_type", "button")),
@@ -618,8 +713,12 @@ class TaskExecutor:
                 timeout_seconds=1.0,
                 poll_seconds=0.25,
             )
-            return self._verify(verification)["succeeded"]
-        return False
+        else:
+            return False
+        outcome = self._verify(verification)
+        if outcome["outcome"] == "unavailable":
+            raise TaskExecutionError("condition_unavailable", str(outcome["reason"]))
+        return bool(outcome["succeeded"])
 
     def _approval_token(
         self,
@@ -630,16 +729,16 @@ class TaskExecutor:
             return step.approval_token
         value = approval_tokens.get(step.id)
         if isinstance(value, list):
-            if not value:
-                return None
-            return value.pop(0)
+            return value.pop(0) if value else None
         return value
 
     def _emergency_stopped(self) -> bool:
+        """Fail closed: if the stop state cannot be read, treat it as stopped."""
         try:
             return bool(self.client.get_permissions()["emergency_stopped"])
         except Exception:
-            return False
+            _logger.exception("could not read emergency-stop state; failing closed")
+            return True
 
     def _structured_error(
         self,
@@ -647,20 +746,25 @@ class TaskExecutor:
         step: TaskStep,
         exc: Exception,
     ) -> dict[str, Any]:
+        details: dict[str, Any]
         if isinstance(exc, TaskExecutionError):
-            code = exc.code
-            message = str(exc)
-            details = exc.details
+            code, details = exc.code, dict(exc.details)
+        elif isinstance(exc, OperationTimeoutError):
+            code, details = "step_timeout", {}
         else:
-            code = "action_failed"
-            message = str(exc)
-            details = {}
+            code, details = "action_failed", {}
+        if isinstance(exc, (PermissionDeniedError, OperationCancelledError)):
+            details["security"] = True
         return {
             "code": code,
-            "message": message,
+            "message": str(exc),
             "task_id": task.id,
             "step_id": step.id,
-            "retryable": bool(step.allow_retry and step.retry_count < step.max_retries),
+            "retryable": bool(
+                step.allow_retry
+                and step.retry_count < step.max_retries
+                and not details.get("security")
+            ),
             "details": details,
         }
 
@@ -680,17 +784,23 @@ class TaskExecutor:
             "retryable": False,
             "details": {},
         }
+        task.pause_requested = False
         task.finished_at = utc_now()
         task.touch()
 
-    def _cancel(self, task: Task) -> None:
-        task.state = TaskState.CANCELLED
-        task.finished_at = utc_now()
-        task.touch()
+    def _cancel_pending(self, task: Task) -> None:
         for step in task.steps:
             if step.state in {StepState.PENDING, StepState.RUNNING}:
                 step.state = StepState.CANCELLED
                 step.finished_at = utc_now()
+
+    def _cancel(self, task: Task) -> None:
+        task.state = TaskState.CANCELLED
+        task.pause_requested = False
+        task.current_step_id = None
+        task.finished_at = utc_now()
+        task.touch()
+        self._cancel_pending(task)
 
     @staticmethod
     def _duration_seconds(start: str | None, end: str) -> float:

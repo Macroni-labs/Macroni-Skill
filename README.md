@@ -21,12 +21,16 @@ the current screen and input operations.
 - Use a public context-managed Python SDK: `from macroni import Macroni`.
 - Observe local screen structure through the public `macroni.vision` namespace.
 - Create, plan, execute, pause, resume, cancel, verify, and report multi-step tasks.
+- Save reusable workflows in a local SQLite database, run them through the same
+  approval-gated task engine, and inspect persistent execution history
+  ([docs/workflows.md](docs/workflows.md)).
 - Run environment diagnostics with `macroni doctor`.
 - Run locally over MCP stdio; no cloud service or built-in LLM is required.
 
 Window enumeration/focus, application enumeration/launching, Windows/Linux native
-accessibility, semantic/model-based vision, workflow recording/playback, and memory
-are not implemented. Tesseract OCR is optional and macOS accessibility is adapter-backed
+accessibility, semantic/model-based vision, and recording of user actions are not
+implemented. Macroni does not learn: workflow "memory" is a bounded record of earlier
+runs, not an adaptive capability. Tesseract OCR is optional and macOS accessibility is adapter-backed
 but not independently hardware-validated yet.
 
 ## Compatibility
@@ -112,6 +116,8 @@ listed client has been tested with every Macroni release.
 | `get_active_window` | Return active application/window label when available. | None |
 | `get_permissions`, `request_approval`, `get_audit_log`, `emergency_stop` | Local permission and safety controls. | Exact action parameters for approval |
 | `doctor` | Report environment readiness without screenshot capture. | None |
+| `create_task`, `plan_task`, `execute_task`, `get_task_status`, `pause_task`, `resume_task`, `cancel_task`, `verify_task_step`, `get_task_report` | Process-bound autonomous tasks. | Structured steps; approval tokens per step |
+| `create_workflow`, `update_workflow`, `list_workflows`, `get_workflow`, `delete_workflow`, `run_workflow`, `get_workflow_run`, `pause_workflow_run`, `resume_workflow_run`, `cancel_workflow_run`, `get_workflow_history`, `get_workflow_memory`, `clear_workflow_history` | Persistent workflows and history. | Step list; `confirm=true` for deletion |
 
 Coordinates use logical points on the main display. The current matcher is visual
 template matching, not OCR, accessibility-tree inspection, or general semantic UI
@@ -126,6 +132,32 @@ enabled. The agent can request approval but cannot approve or reset the emergenc
 stop through MCP. A local operator reviews exact parameters and confirms via
 `macroni-approve` in an independent interactive terminal. Do not let the agent control
 that terminal. Read the [security notes](docs/security.md) before connecting Macroni.
+
+## Workflows (Python SDK)
+
+```python
+from macroni import Macroni
+
+with Macroni() as macroni:
+    macroni.workflows.save(
+        "check-ready",
+        [
+            {"id": "look", "action": "observe"},
+            {
+                "id": "ok",
+                "action": "verify",
+                "dependencies": ["look"],
+                "parameters": {"kind": "text_present", "text": "Ready", "timeout_seconds": 5},
+            },
+        ],
+    )
+    run = macroni.workflows.run("check-ready")
+    print(run.state)  # completed / failed / ...
+    print(macroni.workflows.memory("check-ready"))  # outcomes and recent failures
+```
+
+Input actions in a workflow still need a one-time local approval token per step
+(`run(name, {"step_id": token})`). Approval tokens are never stored.
 
 ## Tests
 
@@ -148,10 +180,12 @@ The SDK API is documented in [docs/sdk.md](docs/sdk.md), and the MCP contract is
 - `macro_recorder/approval_cli.py` provides local operator controls.
 - `macro_recorder/macos.py` and `macro_recorder/windows.py` provide screen and input APIs.
 - `macro_recorder/matching.py` performs local template matching.
+- `macro_recorder/autonomy/` plans, validates and executes tasks.
+- `macro_recorder/workflows/` stores workflows and history in SQLite.
 - `docs/` describes installation, architecture, tool behavior, security, and support.
 
 The `macro_recorder` package currently contains platform I/O and matching primitives;
-it does not yet implement workflow recording or playback.
+it does not record user actions; workflows are written as explicit step lists.
 
 ## Roadmap
 
@@ -160,8 +194,8 @@ it does not yet implement workflow recording or playback.
 2. **Cross-platform controls:** add only platform-backed operations with independent
    platform tests.
 3. **Visual observation:** structured accessibility/OCR observation.
-4. **Task execution:** bounded state, verification, and safe recovery.
-5. **Workflow memory:** user-controlled persistence and reusable workflows.
+4. **Task execution:** bounded state, verification, and safe recovery (implemented).
+5. **Workflow memory:** user-controlled persistence and reusable workflows (implemented).
 6. **Release readiness:** CI, security review, broader platform tests, and packaging.
 
 ## Contributing and license

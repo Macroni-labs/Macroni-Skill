@@ -5,38 +5,14 @@ from __future__ import annotations
 import re
 
 from .models import Task, TaskState, TaskStep, Verification
+from .validation import (
+    CONDITIONS,
+    SUPPORTED_ACTIONS,
+    PlanValidationError,
+    validate_task,
+)
 
-SUPPORTED_ACTIONS = {
-    "screenshot",
-    "observe",
-    "find_text",
-    "find_element",
-    "find_button",
-    "find_input_field",
-    "click",
-    "double_click",
-    "right_click",
-    "move_mouse",
-    "drag",
-    "scroll",
-    "type_text",
-    "press_key",
-    "hotkey",
-    "wait",
-    "verify",
-}
-
-CONDITIONS = {
-    "previous_succeeded",
-    "previous_failed",
-    "text_visible",
-    "text_not_visible",
-    "element_visible",
-}
-
-
-class PlanValidationError(ValueError):
-    """Raised when a task plan is unsupported or malformed."""
+__all__ = ["CONDITIONS", "SUPPORTED_ACTIONS", "PlanValidationError", "TaskPlanner"]
 
 
 class TaskPlanner:
@@ -46,18 +22,24 @@ class TaskPlanner:
     def create(self, description: str, steps: list[dict] | None = None) -> Task:
         if not isinstance(description, str) or not description.strip():
             raise ValueError("task description must be a non-empty string")
-        task = self.store.create(description.strip())
+        parsed: list[TaskStep] | None = None
         if steps is not None:
-            task.steps = [self._parse_step(index, step) for index, step in enumerate(steps, 1)]
+            if not isinstance(steps, list):
+                raise PlanValidationError("steps must be a list of objects")
+            # Parse before touching the store so a malformed plan leaves nothing behind.
+            parsed = [self._parse_step(index, step) for index, step in enumerate(steps, 1)]
+        task = self.store.create(description.strip())
+        if parsed is not None:
+            task.steps = parsed
             task.state = TaskState.PLANNING
         return task
 
     def plan(self, task: Task) -> Task:
+        if task.state not in {TaskState.CREATED, TaskState.PLANNING, TaskState.READY}:
+            raise PlanValidationError(f"task cannot be planned from state {task.state.value}")
         if not task.steps:
             task.steps = self.parse_natural_language(task.description)
         self.validate(task)
-        from .models import TaskState
-
         task.state = TaskState.READY
         task.touch()
         return task
@@ -213,93 +195,50 @@ class TaskPlanner:
         action = raw.get("action")
         if not isinstance(action, str):
             raise PlanValidationError(f"{step_id}: action must be a string")
-        verification = None
-        if raw.get("verification") is not None:
-            verification_data = raw["verification"]
-            if not isinstance(verification_data, dict):
-                raise PlanValidationError(f"{step_id}: verification must be an object")
-            verification = Verification(**verification_data)
-        return TaskStep(
-            id=step_id,
-            action=action,
-            parameters=dict(raw.get("parameters") or {}),
-            dependencies=tuple(raw.get("dependencies") or ()),
-            condition=dict(raw["condition"]) if isinstance(raw.get("condition"), dict) else None,
-            expected_outcome=str(raw.get("expected_outcome") or ""),
-            verification=verification,
-            max_retries=int(raw.get("max_retries", 0)),
-            allow_retry=bool(raw.get("allow_retry", False)),
-            timeout_seconds=float(raw.get("timeout_seconds", 30)),
-            approval_token=raw.get("approval_token"),
-        )
+        try:
+            verification = None
+            if raw.get("verification") is not None:
+                verification_data = raw["verification"]
+                if not isinstance(verification_data, dict):
+                    raise PlanValidationError(f"{step_id}: verification must be an object")
+                verification = Verification(**verification_data)
+            parameters = raw.get("parameters") or {}
+            if not isinstance(parameters, dict):
+                raise PlanValidationError(f"{step_id}: parameters must be an object")
+            dependencies = raw.get("dependencies") or ()
+            if not isinstance(dependencies, (list, tuple)):
+                raise PlanValidationError(f"{step_id}: dependencies must be a list")
+            condition = raw.get("condition")
+            if condition is not None and not isinstance(condition, dict):
+                raise PlanValidationError(f"{step_id}: condition must be an object")
+            max_retries = raw.get("max_retries", 0)
+            allow_retry = raw.get("allow_retry", False)
+            if isinstance(max_retries, bool) or not isinstance(max_retries, int):
+                raise PlanValidationError(f"{step_id}: max_retries must be an integer")
+            if not isinstance(allow_retry, bool):
+                raise PlanValidationError(f"{step_id}: allow_retry must be a boolean")
+            timeout = raw.get("timeout_seconds", 30)
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                raise PlanValidationError(f"{step_id}: timeout_seconds must be a number")
+            return TaskStep(
+                id=step_id,
+                action=action,
+                parameters=dict(parameters),
+                dependencies=tuple(dependencies),
+                condition=dict(condition) if condition is not None else None,
+                expected_outcome=str(raw.get("expected_outcome") or ""),
+                verification=verification,
+                max_retries=max_retries,
+                allow_retry=allow_retry,
+                timeout_seconds=float(timeout),
+                approval_token=raw.get("approval_token")
+                if isinstance(raw.get("approval_token"), str)
+                else None,
+            )
+        except PlanValidationError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise PlanValidationError(f"{step_id}: {exc}") from exc
 
     def validate(self, task: Task) -> None:
-        if not task.steps:
-            raise PlanValidationError("task plan must contain at least one step")
-        ids: set[str] = set()
-        for step in task.steps:
-            if step.id in ids:
-                raise PlanValidationError(f"duplicate step ID: {step.id}")
-            ids.add(step.id)
-            if step.action not in SUPPORTED_ACTIONS and step.action not in {"click_element"}:
-                raise PlanValidationError(f"{step.id}: unsupported action: {step.action}")
-            if step.condition:
-                kind = step.condition.get("kind")
-                if kind not in CONDITIONS:
-                    raise PlanValidationError(f"{step.id}: unsupported condition: {kind}")
-                if kind in {"text_visible", "text_not_visible", "element_visible"}:
-                    if not isinstance(step.condition.get("value"), str):
-                        raise PlanValidationError(f"{step.id}: condition value must be a string")
-            if step.action not in {
-                "wait",
-                "screenshot",
-                "observe",
-                "find_text",
-                "find_element",
-                "find_button",
-                "find_input_field",
-                "verify",
-            }:
-                if step.action in {
-                    "click",
-                    "double_click",
-                    "right_click",
-                    "move_mouse",
-                    "drag",
-                    "scroll",
-                    "type_text",
-                    "press_key",
-                    "hotkey",
-                    "click_element",
-                }:
-                    if not step.allow_retry and step.max_retries != 0:
-                        raise PlanValidationError(
-                            f"{step.id}: write action retries require allow_retry=true"
-                        )
-        for step in task.steps:
-            for dependency in step.dependencies:
-                if dependency not in ids:
-                    raise PlanValidationError(f"{step.id}: unknown dependency: {dependency}")
-        if self._has_cycle(task.steps):
-            raise PlanValidationError("task plan contains a dependency cycle")
-
-    @staticmethod
-    def _has_cycle(steps: list[TaskStep]) -> bool:
-        graph = {step.id: set(step.dependencies) for step in steps}
-        visiting: set[str] = set()
-        visited: set[str] = set()
-
-        def visit(step_id: str) -> bool:
-            if step_id in visiting:
-                return True
-            if step_id in visited:
-                return False
-            visiting.add(step_id)
-            for dependency in graph[step_id]:
-                if visit(dependency):
-                    return True
-            visiting.remove(step_id)
-            visited.add(step_id)
-            return False
-
-        return any(visit(step.id) for step in steps)
+        validate_task(task)
