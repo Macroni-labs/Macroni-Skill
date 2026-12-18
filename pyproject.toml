@@ -12,6 +12,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
     "mcp>=2.3,<3",
+    "httpx>=0.29",
     "typing-extensions>=4.12",
     "pynput>=1.7.7",
     "Pillow>=10.0",
@@ -20,6 +21,7 @@ dependencies = [
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +33,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "ruff>=0.6",
+    "pydantic>=2.10,<2.15",
     "twine>=5.1",
 ]
 ocr = ["pytesseract>=0.3.10"]
@@ -43,6 +46,7 @@ Issues = "https://github.com/Macroni-labs/Macroni-Skill/issues"
 [project.scripts]
 macroni-mcp = "server:main"
 macroni = "macro_recorder.diagnostics:doctor_main"
+macroni-agent = "macroni.cli:main"
 macroni-approve = "macro_recorder.approval_cli:approval_main"
 
 [tool.setuptools]

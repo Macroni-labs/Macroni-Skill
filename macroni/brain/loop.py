@@ -1,0 +1,218 @@
+"""The planner loop.
+
+Per turn: take the newest frame, build context, stream the model, parse each
+complete command line as it arrives, and execute each one through the safety
+gate and executor. When the stream ends, wait for the screen to react, then
+start the next turn with the newest frame.
+
+This is the open-skydive brain adapted to run on top of Macroni's desktop
+controller.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from ..act.executor import ExecResult, Executor
+from ..capture import Capturer, Frame
+from ..commands import Command, parse_all
+from ..config import Config  # noqa: F401  (kept for API compatibility)
+from ..providers.base import Message, Provider
+from ..safety.gate import SafetyGate
+
+
+@dataclass
+class BrainConfig:
+    max_turns: int = 6
+    max_seconds: float = 120.0
+    max_tokens: int = 600
+    dry_run: bool = True
+
+
+@dataclass
+class RunResult:
+    status: str  # done | unverified | max_turns | timeout | stopped | error
+    summary: str = ""
+    turns: int = 0
+    commands: int = 0
+    error: str | None = None
+
+
+class Brain:
+    def __init__(
+        self,
+        *,
+        provider: Provider,
+        safety: SafetyGate,
+        executor: Executor,
+        capturer: Capturer,
+        config: BrainConfig | None = None,
+        printer: Callable[[str], None] | None = None,
+    ) -> None:
+        self.provider = provider
+        self.safety = safety
+        self.executor = executor
+        self.capturer = capturer
+        self.cfg = config or BrainConfig()
+        self._print = printer or (lambda msg: None)
+        self._start: float | None = None
+        self._task: str = ""
+        self._confirmed: list[str] = []
+        self._feedback: list[str] = []
+        self._command_count = 0
+        self._said: list[str] = []
+        self._done_summary: str | None = None
+
+    # ------------------------------------------------------------------ run
+    async def run(self, task: str) -> RunResult:
+        """Run a task until done, out of turns, timed out, or stopped."""
+        self._task = task
+        self._start = time.monotonic()
+        self._confirmed = []
+        self._feedback = []
+        self._said = []
+        self._done_summary = None
+        self._command_count = 0
+
+        first = self.capturer.wait_first(timeout=5.0)
+        if first is None:
+            return RunResult(
+                "error", error="no frames captured (screen capture permission?)", turns=0
+            )
+
+        turn = 0
+        while turn < self.cfg.max_turns:
+            if time.monotonic() - self._start > self.cfg.max_seconds:
+                return RunResult(
+                    "timeout", summary="timed out", turns=turn, commands=self._command_count
+                )
+            turn += 1
+            self._print(f"turn {turn}: frame #{first.seq} ({first.width}x{first.height})")
+            n, stopped, done = await self._turn(turn, first)
+            self._command_count += n
+            if done:
+                return RunResult(
+                    "done",
+                    summary=self._done_summary or "done",
+                    turns=turn,
+                    commands=self._command_count,
+                )
+            if stopped:
+                return RunResult(
+                    "stopped", summary="stopped", turns=turn, commands=self._command_count
+                )
+            await self._settle()
+            first = self.capturer.newest() or first
+        return RunResult(
+            "max_turns", summary="max turns reached", turns=turn, commands=self._command_count
+        )
+
+    # ------------------------------------------------------------------ one turn
+    async def _turn(self, turn: int, frame: Frame) -> tuple[int, bool, bool]:
+        """Run one planner turn. Returns (#commands, stopped_early, done)."""
+        context = (
+            f"Task: {self._task}\n"
+            f"Turn {turn} of {self.cfg.max_turns}.\n"
+            f"Screen: {frame.width}x{frame.height}.\n"
+            + (f"Recent: {'; '.join(self._confirmed[-4:])}\n" if self._confirmed else "")
+            + (f"Feedback: {'; '.join(self._feedback[-4:])}\n" if self._feedback else "")
+            + '\nWrite one command per line. When the task is complete, write: done "summary".'
+        )
+        messages = [
+            Message("system", self._system_prompt()),
+            Message("user", context),
+        ]
+
+        n_cmds = 0
+        stopped = False
+        done = False
+        buffer = ""
+
+        try:
+            stream = self.provider.stream(messages, images=[frame], max_tokens=self.cfg.max_tokens)
+            async for chunk in stream:
+                buffer += chunk
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    n_cmds, stopped, done = await self._process_chunk(line, n_cmds, turn)
+                    if done:
+                        return n_cmds, stopped, True
+                if stopped:
+                    break
+        except Exception as exc:  # provider or network failure
+            self._print(f"provider error: {type(exc).__name__}: {str(exc)[:200]}")
+            stopped = True
+
+        # Flush any trailing line without a newline.
+        if buffer.strip() and not done:
+            n_cmds, stopped, done = await self._process_chunk(buffer, n_cmds, turn)
+
+        return n_cmds, stopped, done
+
+    async def _process_chunk(self, line: str, n_cmds: int, turn: int) -> tuple[int, bool, bool]:
+        """Parse and execute one line's worth of commands."""
+        stopped = False
+        done = False
+        for p in parse_all(line + "\n"):
+            n_cmds += 1
+            self._print(f"cmd {turn}.{n_cmds}  {p.raw if isinstance(p, Command) else p}")
+            if isinstance(p, Command):
+                if p.verb == "done":
+                    self._done_summary = p.args.get("text", "done")
+                    self._print(f"  done: {self._done_summary}")
+                    return n_cmds, stopped, True
+                if p.verb == "say":
+                    text = p.args.get("text", "")
+                    self._said.append(text)
+                    self._print(f'  say: "{text}"')
+                    continue
+                res = await self.executor.execute(p, frame_image=None)
+                self._report(p, res)
+                if not res.ok:
+                    self._feedback.append(f"{p.raw}: {res.error}")
+            else:
+                self._feedback.append(f"rejected {p.raw}: {p.reason}")
+        return n_cmds, stopped, done
+
+    def _report(self, cmd: Command, res: ExecResult) -> None:
+        if res.ok:
+            evs = " ".join(res.events)
+            self._print(f"  {evs}")
+        else:
+            self._print(f"  error: {res.error}")
+
+    async def _settle(self) -> None:
+        """Wait (bounded) until the screen shows a reaction to our last action."""
+        if self.cfg.dry_run:
+            return
+        before = self.capturer.newest()
+        before_seq = before.seq if before else -1
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            f = self.capturer.newest()
+            if f is not None and f.seq != before_seq:
+                break
+
+    @staticmethod
+    def _system_prompt() -> str:
+        return (
+            "You are a desktop agent. You see the screen and control the mouse "
+            "and keyboard. Write one command per line:\n"
+            "  click X Y          - click at screen coordinates\n"
+            "  double X Y         - double-click\n"
+            "  right_click X Y    - right-click\n"
+            "  move X Y           - move the pointer\n"
+            "  drag X1 Y1 X2 Y2   - drag between points\n"
+            "  scroll X Y DX DY   - scroll\n"
+            '  type "text"        - type text\n'
+            "  press KEY          - press a key (enter, escape, tab, ...)\n"
+            "  hotkey KEY+KEY     - key combo (cmd+c)\n"
+            "  wait MS            - pause (milliseconds)\n"
+            '  say "reply"        - reply to the user\n'
+            '  done "summary"     - mark the task complete\n'
+            "Coordinates are logical screen points. When finished, write done."
+        )
