@@ -52,7 +52,7 @@ class AnthropicProvider(Provider):
             if m.role == "system":
                 system = m.text
             else:
-                content = [{"type": "text", "text": m.text}]
+                content: list[dict[str, Any]] = [{"type": "text", "text": m.text}]
                 if images and m.role == "user" and not convo:
                     # Attach all images to the first user turn.
                     for img in images:

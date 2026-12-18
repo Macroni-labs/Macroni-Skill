@@ -14,7 +14,7 @@ Example::
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -22,9 +22,11 @@ from . import commands  # noqa: F401  (ensures the grammar module is imported)
 from .act.executor import Executor
 from .brain.loop import Brain, BrainConfig, RunResult
 from .capture import Capturer
+from .commands import Command
 from .config import Config, load_config
 from .providers import create as create_provider
-from .safety.gate import SafetyGate, terminal_confirm
+from .providers.base import Provider
+from .safety.gate import SafetyGate, Verdict, terminal_confirm
 
 
 @dataclass
@@ -55,7 +57,7 @@ class Agent:
         provider: str | None = None,
         config: Config | None = None,
         options: AgentOptions | None = None,
-        confirm: Callable | None = None,
+        confirm: Callable[[Command, Verdict], bool | Awaitable[bool]] | None = None,
         capturer: Capturer | None = None,
     ) -> None:
         opts = options or AgentOptions()
@@ -69,7 +71,7 @@ class Agent:
         self._provider_spec = opts.provider
         self._confirm = confirm
         self._injected_capturer = capturer
-        self._provider = None  # type: ignore[assignment]
+        self._provider: Provider | None = None
         self._capturer: Capturer | None = None
         self._safety: SafetyGate | None = None
         self._executor: Executor | None = None

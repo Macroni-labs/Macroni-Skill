@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from inspect import isawaitable
 
 from ..commands import Command
 
@@ -112,7 +113,8 @@ class SafetyGate:
             ok = False
             if self.confirm is not None:
                 try:
-                    ok = await self.confirm(cmd, v)
+                    result = self.confirm(cmd, v)
+                    ok = await result if isawaitable(result) else result
                 except Exception:
                     ok = False
             if ok:
