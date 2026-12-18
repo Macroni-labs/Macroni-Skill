@@ -13,15 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional, Sequence
 
+from ..act.executor import ExecResult, Executor
 from ..capture import Capturer, Frame
-from ..commands import Command, Parsed, parse_all
+from ..commands import Command, parse_all
 from ..config import Config  # noqa: F401  (kept for API compatibility)
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate
-from ..act.executor import Executor, ExecResult
 
 
 @dataclass
@@ -38,7 +38,7 @@ class RunResult:
     summary: str = ""
     turns: int = 0
     commands: int = 0
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class Brain:
@@ -49,8 +49,8 @@ class Brain:
         safety: SafetyGate,
         executor: Executor,
         capturer: Capturer,
-        config: Optional[BrainConfig] = None,
-        printer: Optional[Callable[[str], None]] = None,
+        config: BrainConfig | None = None,
+        printer: Callable[[str], None] | None = None,
     ) -> None:
         self.provider = provider
         self.safety = safety
@@ -58,13 +58,13 @@ class Brain:
         self.capturer = capturer
         self.cfg = config or BrainConfig()
         self._print = printer or (lambda msg: None)
-        self._start: Optional[float] = None
+        self._start: float | None = None
         self._task: str = ""
         self._confirmed: list[str] = []
         self._feedback: list[str] = []
         self._command_count = 0
         self._said: list[str] = []
-        self._done_summary: Optional[str] = None
+        self._done_summary: str | None = None
 
     # ------------------------------------------------------------------ run
     async def run(self, task: str) -> RunResult:
@@ -79,23 +79,36 @@ class Brain:
 
         first = self.capturer.wait_first(timeout=5.0)
         if first is None:
-            return RunResult("error", error="no frames captured (screen capture permission?)", turns=0)
+            return RunResult(
+                "error", error="no frames captured (screen capture permission?)", turns=0
+            )
 
         turn = 0
         while turn < self.cfg.max_turns:
             if time.monotonic() - self._start > self.cfg.max_seconds:
-                return RunResult("timeout", summary="timed out", turns=turn, commands=self._command_count)
+                return RunResult(
+                    "timeout", summary="timed out", turns=turn, commands=self._command_count
+                )
             turn += 1
             self._print(f"turn {turn}: frame #{first.seq} ({first.width}x{first.height})")
             n, stopped, done = await self._turn(turn, first)
             self._command_count += n
             if done:
-                return RunResult("done", summary=self._done_summary or "done", turns=turn, commands=self._command_count)
+                return RunResult(
+                    "done",
+                    summary=self._done_summary or "done",
+                    turns=turn,
+                    commands=self._command_count,
+                )
             if stopped:
-                return RunResult("stopped", summary="stopped", turns=turn, commands=self._command_count)
+                return RunResult(
+                    "stopped", summary="stopped", turns=turn, commands=self._command_count
+                )
             await self._settle()
             first = self.capturer.newest() or first
-        return RunResult("max_turns", summary="max turns reached", turns=turn, commands=self._command_count)
+        return RunResult(
+            "max_turns", summary="max turns reached", turns=turn, commands=self._command_count
+        )
 
     # ------------------------------------------------------------------ one turn
     async def _turn(self, turn: int, frame: Frame) -> tuple[int, bool, bool]:
@@ -124,9 +137,7 @@ class Brain:
                 buffer += chunk
                 while "\n" in buffer:
                     line, buffer = buffer.split("\n", 1)
-                    n_cmds, stopped, done = await self._process_chunk(
-                        line, n_cmds, turn
-                    )
+                    n_cmds, stopped, done = await self._process_chunk(line, n_cmds, turn)
                     if done:
                         return n_cmds, stopped, True
                 if stopped:

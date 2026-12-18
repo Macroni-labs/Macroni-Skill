@@ -6,7 +6,6 @@ Run an agent task, check the environment, or serve the MCP server.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import sys
 
 from .agent import Agent, AgentOptions
@@ -81,7 +80,7 @@ def cmd_run(args) -> int:
 
 def cmd_doctor(args) -> int:
     cfg = load_config(getattr(args, "config", None))
-    print(f"macroni doctor\n")
+    print("macroni doctor\n")
     print(f"  provider: {cfg.provider}")
     src = cfg.api_key_source(cfg.provider.split(":")[0]) if ":" in cfg.provider else None
     if src:

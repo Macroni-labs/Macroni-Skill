@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+import json
+import logging
+from collections.abc import Sequence
+from typing import Any
 
 try:
     import httpx
@@ -10,6 +13,8 @@ except ImportError as exc:  # pragma: no cover - httpx is a transitive mcp dep
     raise ImportError("httpx is required for the gemini provider") from exc
 
 from .base import Frame, Message, Provider, ProviderError, StreamTiming
+
+LOGGER = logging.getLogger(__name__)
 
 
 class GeminiProvider(Provider):
@@ -35,8 +40,7 @@ class GeminiProvider(Provider):
         self.timing = StreamTiming()
         # Gemini passes the key as a query parameter.
         url = (
-            f"{self._base_url}/models/{self.model}:streamGenerateContent"
-            f"?key={self._api_key or ''}"
+            f"{self._base_url}/models/{self.model}:streamGenerateContent?key={self._api_key or ''}"
         )
         headers = {"Content-Type": "application/json"}
         contents: list[dict[str, Any]] = []
@@ -64,9 +68,7 @@ class GeminiProvider(Provider):
         }
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                async with client.stream(
-                    "POST", url, headers=headers, json=payload
-                ) as response:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code >= 400:
                         body = await response.aread()
                         raise ProviderError(
@@ -77,10 +79,9 @@ class GeminiProvider(Provider):
                         if not line:
                             continue
                         try:
-                            import json
-
                             chunk = json.loads(line)
-                        except Exception:
+                        except json.JSONDecodeError as exc:
+                            LOGGER.debug("Skipping malformed Gemini stream event: %s", exc)
                             continue
                         candidates = chunk.get("candidates") or []
                         if not candidates:

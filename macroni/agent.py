@@ -14,11 +14,12 @@ Example::
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 from . import commands  # noqa: F401  (ensures the grammar module is imported)
-from .act.executor import Executor, ExecResult
+from .act.executor import Executor
 from .brain.loop import Brain, BrainConfig, RunResult
 from .capture import Capturer
 from .config import Config, load_config
@@ -51,11 +52,11 @@ class Agent:
     def __init__(
         self,
         *,
-        provider: Optional[str] = None,
-        config: Optional[Config] = None,
-        options: Optional[AgentOptions] = None,
-        confirm: Optional[Callable] = None,
-        capturer: Optional[Capturer] = None,
+        provider: str | None = None,
+        config: Config | None = None,
+        options: AgentOptions | None = None,
+        confirm: Callable | None = None,
+        capturer: Capturer | None = None,
     ) -> None:
         opts = options or AgentOptions()
         if provider is not None:
@@ -69,14 +70,14 @@ class Agent:
         self._confirm = confirm
         self._injected_capturer = capturer
         self._provider = None  # type: ignore[assignment]
-        self._capturer: Optional[Capturer] = None
-        self._safety: Optional[SafetyGate] = None
-        self._executor: Optional[Executor] = None
-        self._brain: Optional[Brain] = None
+        self._capturer: Capturer | None = None
+        self._safety: SafetyGate | None = None
+        self._executor: Executor | None = None
+        self._brain: Brain | None = None
         self._closed = False
 
     # ------------------------------------------------------------------ lifecycle
-    def __enter__(self) -> "Agent":
+    def __enter__(self) -> Agent:
         self.open()
         return self
 
@@ -125,10 +126,8 @@ class Agent:
             return
         self._closed = True
         if self._executor is not None:
-            try:
+            with suppress(Exception):
                 self._executor.release_all()
-            except Exception:
-                pass
         if self._capturer is not None and self._injected_capturer is None:
             self._capturer.stop()
 

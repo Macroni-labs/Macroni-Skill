@@ -16,18 +16,29 @@ apply. In dry-run nothing is injected, so `confirm` verdicts are reported as
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional
 
 from ..commands import Command
-
 
 DENY_TEXT = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
     r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
-CONFIRM_KEYWORDS = {"delete", "remove", "erase", "send", "pay", "purchase", "buy", "submit", "credential", "password", "login"}
+CONFIRM_KEYWORDS = {
+    "delete",
+    "remove",
+    "erase",
+    "send",
+    "pay",
+    "purchase",
+    "buy",
+    "submit",
+    "credential",
+    "password",
+    "login",
+}
 
 
 @dataclass
@@ -51,7 +62,7 @@ class SafetyGate:
         self.live = live
         self.confirmations = confirmations
 
-    def rule_check(self, cmd: Command) -> Optional[Verdict]:
+    def rule_check(self, cmd: Command) -> Verdict | None:
         if cmd.verb == "type":
             text = cmd.args.get("text", "")
             if DENY_TEXT.search(text):

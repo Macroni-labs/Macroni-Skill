@@ -9,11 +9,11 @@ from __future__ import annotations
 import io
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from PIL import Image
 
-from macro_recorder import osapi, get_primary_screen_size
+from macro_recorder import get_primary_screen_size, osapi
 from macro_recorder.computer import ComputerController
 
 
@@ -145,7 +145,7 @@ class Capturer:
         diff = 0.0
         pa = list(ga.getdata())
         pb = list(gb.getdata())
-        for x, y in zip(pa, pb):
+        for x, y in zip(pa, pb, strict=True):
             diff += abs(int(x) - int(y))
         return (diff / len(pa)) > 1.5
 

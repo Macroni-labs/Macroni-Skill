@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+import json
+import logging
+from collections.abc import Sequence
+from typing import Any
 
 try:
     import httpx
@@ -10,6 +13,8 @@ except ImportError as exc:  # pragma: no cover - httpx is a transitive mcp dep
     raise ImportError("httpx is required for the openai provider") from exc
 
 from .base import Frame, Message, Provider, ProviderError, StreamTiming
+
+LOGGER = logging.getLogger(__name__)
 
 
 class OpenAIProvider(Provider):
@@ -44,11 +49,9 @@ class OpenAIProvider(Provider):
             parts: list[dict[str, Any]] = [{"type": "text", "text": m.text}]
             content.append({"role": m.role, "content": parts})
         # Attach images to the last user message.
-        user_msgs = [m for m in messages if m.role == "user"]
-        if images and user_msgs:
-            for img in images:
-                user_msgs[-1]  # noqa: B018
-            content[-1]["content"].extend(
+        user_indices = [i for i, message in enumerate(messages) if message.role == "user"]
+        if images and user_indices:
+            content[user_indices[-1]]["content"].extend(
                 {
                     "type": "image_url",
                     "image_url": {
@@ -65,14 +68,12 @@ class OpenAIProvider(Provider):
             "max_tokens": max_tokens,
             "temperature": 0,
         }
-        if images:
+        if images and user_indices:
             # Rebuild with multimodal content for the last user message.
             payload["messages"] = content
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                async with client.stream(
-                    "POST", url, headers=headers, json=payload
-                ) as response:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code >= 400:
                         body = await response.aread()
                         raise ProviderError(
@@ -86,10 +87,9 @@ class OpenAIProvider(Provider):
                         if data == "[DONE]":
                             break
                         try:
-                            import json
-
                             chunk = json.loads(data)
-                        except Exception:
+                        except json.JSONDecodeError as exc:
+                            LOGGER.debug("Skipping malformed OpenAI stream event: %s", exc)
                             continue
                         choices = chunk.get("choices") or []
                         if not choices:

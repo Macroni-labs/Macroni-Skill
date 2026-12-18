@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+import json
+import logging
+from collections.abc import Sequence
+from typing import Any
 
 try:
     import httpx
@@ -10,6 +13,8 @@ except ImportError as exc:  # pragma: no cover - httpx is a transitive mcp dep
     raise ImportError("httpx is required for the anthropic provider") from exc
 
 from .base import Frame, Message, Provider, ProviderError, StreamTiming
+
+LOGGER = logging.getLogger(__name__)
 
 
 class AnthropicProvider(Provider):
@@ -73,9 +78,7 @@ class AnthropicProvider(Provider):
             payload["system"] = system
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                async with client.stream(
-                    "POST", url, headers=headers, json=payload
-                ) as response:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code >= 400:
                         body = await response.aread()
                         raise ProviderError(
@@ -89,10 +92,9 @@ class AnthropicProvider(Provider):
                         if not data:
                             continue
                         try:
-                            import json
-
                             chunk = json.loads(data)
-                        except Exception:
+                        except json.JSONDecodeError as exc:
+                            LOGGER.debug("Skipping malformed Anthropic stream event: %s", exc)
                             continue
                         if chunk.get("type") == "content_block_delta":
                             delta = chunk.get("delta") or {}

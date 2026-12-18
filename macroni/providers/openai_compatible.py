@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+import json
+import logging
+from collections.abc import Sequence
+from typing import Any
 
 try:
     import httpx
@@ -11,6 +14,8 @@ except ImportError as exc:  # pragma: no cover - httpx is a transitive mcp dep
     raise ImportError("httpx is required for the openai-compatible provider") from exc
 
 from .base import Frame, Message, Provider, ProviderError, StreamTiming
+
+LOGGER = logging.getLogger(__name__)
 
 
 class OpenAICompatibleProvider(Provider):
@@ -69,9 +74,7 @@ class OpenAICompatibleProvider(Provider):
             payload["messages"] = content
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
-                async with client.stream(
-                    "POST", url, headers=headers, json=payload
-                ) as response:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code >= 400:
                         body = await response.aread()
                         raise ProviderError(
@@ -85,10 +88,11 @@ class OpenAICompatibleProvider(Provider):
                         if data == "[DONE]":
                             break
                         try:
-                            import json
-
                             chunk = json.loads(data)
-                        except Exception:
+                        except json.JSONDecodeError as exc:
+                            LOGGER.debug(
+                                "Skipping malformed OpenAI-compatible stream event: %s", exc
+                            )
                             continue
                         choices = chunk.get("choices") or []
                         if not choices:
