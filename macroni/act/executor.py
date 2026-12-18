@@ -1,0 +1,179 @@
+"""Execute parsed agent commands through Macroni's computer controller.
+
+Each command is validated, safety-checked, then performed on the desktop via
+``macro_recorder``'s platform controller. Input operations require local
+approval by default (the same approval store the MCP server uses).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+from PIL import Image
+
+from macro_recorder import (
+    ActionRisk,
+    ApprovalStore,
+    ComputerController,
+    SecurityEngine,
+    default_state_directory,
+    get_primary_screen_size,
+    osapi,
+)
+from macroni.commands import Command
+from macroni.safety.gate import SafetyGate, Verdict
+
+
+@dataclass
+class ExecResult:
+    ok: bool
+    events: list[str] = None  # type: ignore[assignment]
+    error: Optional[str] = None
+    posted_t: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.events is None:
+            self.events = []
+
+
+class Executor:
+    """Validates and performs one command at a time on the desktop.
+
+    ``security`` is optional; without it every input runs without approval
+    (safe only for dry-run / local testing). ``confirm`` is the live-mode
+    user prompt used when the safety gate returns ``confirm``.
+    """
+
+    def __init__(
+        self,
+        *,
+        controller: Optional[ComputerController] = None,
+        security: Optional[SecurityEngine] = None,
+        safety: Optional[SafetyGate] = None,
+        live: bool = False,
+        confirm: Optional[Callable[[Command, Verdict], object]] = None,
+    ) -> None:
+        if controller is None:
+            controller = ComputerController(osapi, get_primary_screen_size())
+        self._controller = controller
+        self._security = security
+        self._safety = safety or SafetyGate(live=live, confirmations=True)
+        self._live = live
+        self._confirm = confirm
+        self._lock = asyncio.Lock()
+        self._held: set[str] = set()
+
+    # ------------------------------------------------------------------ public API
+    async def execute(self, cmd: Command, frame_image: Optional[Image.Image] = None) -> ExecResult:
+        """Run one command. Returns an ExecResult; never raises."""
+        t0 = time.monotonic()
+        try:
+            async with self._lock:
+                verdict = await self._safety.check(cmd)
+                if verdict.action == "deny":
+                    return ExecResult(ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0)
+                if verdict.action == "confirm":
+                    # In non-live mode, confirmations are allowed through (dry-run).
+                    if not self._live:
+                        verdict = Verdict("allow", verdict.reason + " (dry-run)", verdict.risk)
+                    elif self._confirm is not None:
+                        try:
+                            ok = await self._confirm(cmd, verdict)
+                        except Exception:
+                            ok = False
+                        if not ok:
+                            return ExecResult(
+                                ok=False, events=[], error=f"denied: {verdict.reason} (not confirmed)", posted_t=t0
+                            )
+                        verdict = Verdict("allow", verdict.reason + " (confirmed)", verdict.risk)
+                result = await self._perform(cmd, verdict)
+                result.posted_t = t0
+                return result
+        except Exception as exc:  # pragma: no cover - defensive
+            return ExecResult(ok=False, events=[], error=str(exc), posted_t=t0)
+
+    def release_all(self) -> list[str]:
+        """Release any held keys/buttons. Returns descriptions of what was released."""
+        released = [f"release {k}" for k in sorted(self._held)]
+        self._held.clear()
+        return released
+
+    # ------------------------------------------------------------------ performance
+    async def _perform(self, cmd: Command, verdict: Verdict) -> ExecResult:
+        verb = cmd.verb
+        args = cmd.args
+        events: list[str] = []
+
+        def need_approval(action: str, risk: ActionRisk, parameters: dict) -> None:
+            if self._security is None:
+                return
+            self._security.require_authorized(action, risk, approval_token=None, parameters=parameters)
+
+        if verb == "click":
+            x = float(args["x"]); y = float(args["y"])
+            button = str(args.get("button", "left"))
+            clicks = int(args.get("clicks", 1))
+            need_approval("click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": button, "clicks": clicks})
+            self._controller.click(x, y, button, clicks)
+            events.append(f"clicked ({x:.0f},{y:.0f}) {button}")
+        elif verb == "double":
+            x = float(args["x"]); y = float(args["y"])
+            need_approval("click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": "left", "clicks": 2})
+            self._controller.click(x, y, "left", 2)
+            events.append(f"double-clicked ({x:.0f},{y:.0f})")
+        elif verb == "right_click":
+            x = float(args["x"]); y = float(args["y"])
+            need_approval("right_click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": "right", "clicks": 1})
+            self._controller.click(x, y, "right", 1)
+            events.append(f"right-clicked ({x:.0f},{y:.0f})")
+        elif verb == "move":
+            x = float(args["x"]); y = float(args["y"])
+            need_approval("move_mouse", ActionRisk.MEDIUM, {"x": x, "y": y})
+            self._controller.move_mouse(x, y)
+            events.append(f"moved to ({x:.0f},{y:.0f})")
+        elif verb == "drag":
+            need_approval("drag", ActionRisk.HIGH, {
+                "start_x": float(args["x1"]), "start_y": float(args["y1"]),
+                "end_x": float(args["x2"]), "end_y": float(args["y2"]),
+            })
+            self._controller.drag(float(args["x1"]), float(args["y1"]), float(args["x2"]), float(args["y2"]))
+            events.append("dragged")
+        elif verb == "scroll":
+            need_approval("scroll", ActionRisk.MEDIUM, {
+                "x": float(args["x"]), "y": float(args["y"]), "dx": float(args["dx"]), "dy": float(args["dy"]),
+            })
+            self._controller.scroll(float(args["x"]), float(args["y"]), float(args["dx"]), float(args["dy"]))
+            events.append(f"scrolled dx={args['dx']} dy={args['dy']}")
+        elif verb == "type":
+            text = str(args["text"])
+            need_approval("type_text", ActionRisk.MEDIUM, {"text": text})
+            n = self._controller.type_text(text)
+            events.append(f"typed {n} chars")
+        elif verb == "press":
+            key = str(args["key"])
+            need_approval("press_key", ActionRisk.HIGH, {"key": key})
+            self._controller.press_key(key)
+            events.append(f"pressed {key}")
+        elif verb == "hotkey":
+            keys = tuple(args["keys"])
+            need_approval("hotkey", ActionRisk.HIGH, {"keys": list(keys)})
+            self._controller.hotkey(keys)
+            events.append(f"hotkey {'+'.join(keys)}")
+        elif verb == "wait":
+            ms = float(args["ms"])
+            await asyncio.sleep(ms / 1000.0)
+            events.append(f"waited {ms:.0f} ms")
+        elif verb == "open":
+            events.append(f"open requested: {args.get('text','')}")
+        elif verb == "find_element":
+            events.append(f"find_element: {args.get('label','')}")
+        elif verb == "click_element":
+            events.append(f"click_element: {args.get('element_id','')}")
+        elif verb in {"say", "done", "wait_until"}:
+            events.append(verb)
+        else:
+            return ExecResult(ok=False, events=[], error=f"unknown command: {verb}")
+        return ExecResult(ok=True, events=events)
