@@ -98,7 +98,7 @@ class SafetyGate:
     def assess(self, cmd: Command) -> Verdict:
         """Rules + heuristic score, no user interaction."""
         v = self.rule_check(cmd)
-        if v is not None and v.action == "deny":
+        if v is not None:
             return v
         score = self.keyword_score(cmd)
         if score >= self.threshold:

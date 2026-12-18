@@ -47,7 +47,7 @@ MUTATING = {
     "click_element",
     "open",
 }
-STRING_VERBS = {"type", "say", "done", "open", "wait_until", "find_element"}
+STRING_VERBS = {"type", "say", "done"}
 RECT_VERBS = {"drag", "scroll"}
 
 
@@ -163,6 +163,12 @@ def parse_line(line: str, *, index: int = 0):
         if text is None:
             return bad('wait_until needs quoted text: wait_until "Ready"')
         return Command("wait_until", {"text": text}, raw, index)
+
+    if verb == "open":
+        text = _label(rest)
+        if not text:
+            return bad('open needs an app name: open "Safari"')
+        return Command("open", {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
 
