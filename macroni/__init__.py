@@ -672,6 +672,15 @@ class Macroni:
             self._security.emergency_stop()
 
 
+from .agent import Agent, AgentOptions  # noqa: E402
+from .brain.loop import Brain, BrainConfig, RunResult  # noqa: E402
+from .capture import Capturer, Frame as CaptureFrame  # noqa: F401,E402
+from .cli import main as cli_main  # noqa: E402
+from .commands import Command, parse_all  # noqa: E402
+from .config import Config, load_config  # noqa: E402
+from .providers import create as create_provider  # noqa: E402
+from .safety.gate import SafetyGate, Verdict, terminal_confirm  # noqa: E402
+
 __all__ = [
     "Macroni",
     "MacroniOptions",
@@ -680,4 +689,21 @@ __all__ = [
     "Task",
     "Workflow",
     "WorkflowRun",
+    # Agent (LLM-driven brain) additions
+    "Agent",
+    "AgentOptions",
+    "Brain",
+    "BrainConfig",
+    "RunResult",
+    "Capturer",
+    "CaptureFrame",
+    "cli_main",
+    "Command",
+    "parse_all",
+    "Config",
+    "load_config",
+    "create_provider",
+    "SafetyGate",
+    "Verdict",
+    "terminal_confirm",
 ]
