@@ -27,8 +27,8 @@ known verb are ignored.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Union
+from dataclasses import dataclass
+from typing import Any
 
 _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
@@ -71,7 +71,7 @@ class Rejected:
     index: int = 0
 
 
-Parsed = Union[Command, Rejected]
+Parsed = Command | Rejected
 
 
 def _clean(line: str) -> str:
@@ -90,7 +90,9 @@ def _unquote(text: str) -> str:
             ch = s[i]
             if ch == "\\" and i + 1 < len(s):
                 nxt = s[i + 1]
-                out.append({"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}.get(nxt, "\\" + nxt))
+                out.append(
+                    {"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}.get(nxt, "\\" + nxt)
+                )
                 i += 2
                 continue
             out.append(ch)
