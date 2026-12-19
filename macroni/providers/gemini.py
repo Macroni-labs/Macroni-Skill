@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,6 +13,8 @@ except ImportError as exc:  # pragma: no cover - httpx is a transitive mcp dep
     raise ImportError("httpx is required for the gemini provider") from exc
 
 from .base import Frame, Message, Provider, ProviderError, StreamTiming
+
+LOGGER = logging.getLogger(__name__)
 
 
 class GeminiProvider(Provider):
@@ -75,10 +79,9 @@ class GeminiProvider(Provider):
                         if not line:
                             continue
                         try:
-                            import json
-
                             chunk = json.loads(line)
-                        except Exception:
+                        except json.JSONDecodeError as exc:
+                            LOGGER.debug("Skipping malformed Gemini SSE chunk: %s", exc)
                             continue
                         candidates = chunk.get("candidates") or []
                         if not candidates:

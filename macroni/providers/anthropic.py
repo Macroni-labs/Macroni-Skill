@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,6 +13,8 @@ except ImportError as exc:  # pragma: no cover - httpx is a transitive mcp dep
     raise ImportError("httpx is required for the anthropic provider") from exc
 
 from .base import Frame, Message, Provider, ProviderError, StreamTiming
+
+LOGGER = logging.getLogger(__name__)
 
 
 class AnthropicProvider(Provider):
@@ -48,7 +52,7 @@ class AnthropicProvider(Provider):
             if m.role == "system":
                 system = m.text
             else:
-                content = [{"type": "text", "text": m.text}]
+                content: list[dict[str, Any]] = [{"type": "text", "text": m.text}]
                 if images and m.role == "user" and not convo:
                     # Attach all images to the first user turn.
                     for img in images:
@@ -88,10 +92,9 @@ class AnthropicProvider(Provider):
                         if not data:
                             continue
                         try:
-                            import json
-
                             chunk = json.loads(data)
-                        except Exception:  # noqa: S112 - skip malformed SSE chunk
+                        except json.JSONDecodeError as exc:
+                            LOGGER.debug("Skipping malformed Anthropic SSE chunk: %s", exc)
                             continue
                         if chunk.get("type") == "content_block_delta":
                             delta = chunk.get("delta") or {}

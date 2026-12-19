@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from inspect import isawaitable
 
 from PIL import Image
 
@@ -52,7 +53,7 @@ class Executor:
         security: SecurityEngine | None = None,
         safety: SafetyGate | None = None,
         live: bool = False,
-        confirm: Callable[[Command, Verdict], object] | None = None,
+        confirm: Callable[[Command, Verdict], bool | Awaitable[bool]] | None = None,
     ) -> None:
         if controller is None:
             controller = ComputerController(osapi, get_primary_screen_size())
@@ -81,7 +82,8 @@ class Executor:
                         verdict = Verdict("allow", verdict.reason + " (dry-run)", verdict.risk)
                     elif self._confirm is not None:
                         try:
-                            ok = await self._confirm(cmd, verdict)
+                            confirmation = self._confirm(cmd, verdict)
+                            ok = await confirmation if isawaitable(confirmation) else confirmation
                         except Exception:
                             ok = False
                         if not ok:
