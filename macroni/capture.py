@@ -145,7 +145,7 @@ class Capturer:
         diff = 0.0
         pa = list(ga.getdata())
         pb = list(gb.getdata())
-        for x, y in zip(pa, pb, strict=True):
+        for x, y in zip(pa, pb, strict=False):  # noqa: B905
             diff += abs(int(x) - int(y))
         return (diff / len(pa)) > 1.5
 

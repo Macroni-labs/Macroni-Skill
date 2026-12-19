@@ -69,7 +69,7 @@ class OllamaProvider(Provider):
                         try:
                             chunk = json.loads(line)
                         except json.JSONDecodeError as exc:
-                            LOGGER.debug("Skipping malformed Ollama stream event: %s", exc)
+                            LOGGER.debug("Skipping malformed Ollama SSE chunk: %s", exc)
                             continue
                         if chunk.get("done"):
                             break

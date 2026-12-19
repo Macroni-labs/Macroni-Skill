@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass
 
 from . import commands  # noqa: F401  (ensures the grammar module is imported)
@@ -128,8 +127,10 @@ class Agent:
             return
         self._closed = True
         if self._executor is not None:
-            with suppress(Exception):
+            try:
                 self._executor.release_all()
+            except Exception:  # noqa: S110 - cleanup must not raise
+                pass
         if self._capturer is not None and self._injected_capturer is None:
             self._capturer.stop()
 

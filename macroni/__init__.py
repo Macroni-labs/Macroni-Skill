@@ -674,7 +674,7 @@ class Macroni:
 
 from .agent import Agent, AgentOptions  # noqa: E402
 from .brain.loop import Brain, BrainConfig, RunResult  # noqa: E402
-from .capture import Capturer  # noqa: F401,E402
+from .capture import Capturer  # noqa: E402,F401
 from .capture import Frame as CaptureFrame  # noqa: E402
 from .cli import main as cli_main  # noqa: E402
 from .commands import Command, parse_all  # noqa: E402

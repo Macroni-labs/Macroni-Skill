@@ -81,7 +81,7 @@ class GeminiProvider(Provider):
                         try:
                             chunk = json.loads(line)
                         except json.JSONDecodeError as exc:
-                            LOGGER.debug("Skipping malformed Gemini stream event: %s", exc)
+                            LOGGER.debug("Skipping malformed Gemini SSE chunk: %s", exc)
                             continue
                         candidates = chunk.get("candidates") or []
                         if not candidates:

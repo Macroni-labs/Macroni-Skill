@@ -94,7 +94,7 @@ class AnthropicProvider(Provider):
                         try:
                             chunk = json.loads(data)
                         except json.JSONDecodeError as exc:
-                            LOGGER.debug("Skipping malformed Anthropic stream event: %s", exc)
+                            LOGGER.debug("Skipping malformed Anthropic SSE chunk: %s", exc)
                             continue
                         if chunk.get("type") == "content_block_delta":
                             delta = chunk.get("delta") or {}

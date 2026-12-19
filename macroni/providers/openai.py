@@ -89,7 +89,7 @@ class OpenAIProvider(Provider):
                         try:
                             chunk = json.loads(data)
                         except json.JSONDecodeError as exc:
-                            LOGGER.debug("Skipping malformed OpenAI stream event: %s", exc)
+                            LOGGER.debug("Skipping malformed OpenAI SSE chunk: %s", exc)
                             continue
                         choices = chunk.get("choices") or []
                         if not choices:
