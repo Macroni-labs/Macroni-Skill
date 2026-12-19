@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 try:
     import httpx
@@ -35,8 +36,7 @@ class GeminiProvider(Provider):
         self.timing = StreamTiming()
         # Gemini passes the key as a query parameter.
         url = (
-            f"{self._base_url}/models/{self.model}:streamGenerateContent"
-            f"?key={self._api_key or ''}"
+            f"{self._base_url}/models/{self.model}:streamGenerateContent?key={self._api_key or ''}"
         )
         headers = {"Content-Type": "application/json"}
         contents: list[dict[str, Any]] = []
@@ -64,9 +64,7 @@ class GeminiProvider(Provider):
         }
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                async with client.stream(
-                    "POST", url, headers=headers, json=payload
-                ) as response:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code >= 400:
                         body = await response.aread()
                         raise ProviderError(
