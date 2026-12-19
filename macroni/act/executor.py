@@ -9,17 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 from PIL import Image
 
 from macro_recorder import (
     ActionRisk,
-    ApprovalStore,
     ComputerController,
     SecurityEngine,
-    default_state_directory,
     get_primary_screen_size,
     osapi,
 )
@@ -31,8 +29,8 @@ from macroni.safety.gate import SafetyGate, Verdict
 class ExecResult:
     ok: bool
     events: list[str] = None  # type: ignore[assignment]
-    error: Optional[str] = None
-    posted_t: Optional[float] = None
+    error: str | None = None
+    posted_t: float | None = None
 
     def __post_init__(self) -> None:
         if self.events is None:
@@ -50,11 +48,11 @@ class Executor:
     def __init__(
         self,
         *,
-        controller: Optional[ComputerController] = None,
-        security: Optional[SecurityEngine] = None,
-        safety: Optional[SafetyGate] = None,
+        controller: ComputerController | None = None,
+        security: SecurityEngine | None = None,
+        safety: SafetyGate | None = None,
         live: bool = False,
-        confirm: Optional[Callable[[Command, Verdict], object]] = None,
+        confirm: Callable[[Command, Verdict], object] | None = None,
     ) -> None:
         if controller is None:
             controller = ComputerController(osapi, get_primary_screen_size())
@@ -67,14 +65,16 @@ class Executor:
         self._held: set[str] = set()
 
     # ------------------------------------------------------------------ public API
-    async def execute(self, cmd: Command, frame_image: Optional[Image.Image] = None) -> ExecResult:
+    async def execute(self, cmd: Command, frame_image: Image.Image | None = None) -> ExecResult:
         """Run one command. Returns an ExecResult; never raises."""
         t0 = time.monotonic()
         try:
             async with self._lock:
                 verdict = await self._safety.check(cmd)
                 if verdict.action == "deny":
-                    return ExecResult(ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0)
+                    return ExecResult(
+                        ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0
+                    )
                 if verdict.action == "confirm":
                     # In non-live mode, confirmations are allowed through (dry-run).
                     if not self._live:
@@ -86,7 +86,10 @@ class Executor:
                             ok = False
                         if not ok:
                             return ExecResult(
-                                ok=False, events=[], error=f"denied: {verdict.reason} (not confirmed)", posted_t=t0
+                                ok=False,
+                                events=[],
+                                error=f"denied: {verdict.reason} (not confirmed)",
+                                posted_t=t0,
                             )
                         verdict = Verdict("allow", verdict.reason + " (confirmed)", verdict.risk)
                 result = await self._perform(cmd, verdict)
@@ -110,42 +113,71 @@ class Executor:
         def need_approval(action: str, risk: ActionRisk, parameters: dict) -> None:
             if self._security is None:
                 return
-            self._security.require_authorized(action, risk, approval_token=None, parameters=parameters)
+            self._security.require_authorized(
+                action, risk, approval_token=None, parameters=parameters
+            )
 
         if verb == "click":
-            x = float(args["x"]); y = float(args["y"])
+            x = float(args["x"])
+            y = float(args["y"])
             button = str(args.get("button", "left"))
             clicks = int(args.get("clicks", 1))
-            need_approval("click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": button, "clicks": clicks})
+            need_approval(
+                "click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": button, "clicks": clicks}
+            )
             self._controller.click(x, y, button, clicks)
             events.append(f"clicked ({x:.0f},{y:.0f}) {button}")
         elif verb == "double":
-            x = float(args["x"]); y = float(args["y"])
-            need_approval("click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": "left", "clicks": 2})
+            x = float(args["x"])
+            y = float(args["y"])
+            need_approval(
+                "click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": "left", "clicks": 2}
+            )
             self._controller.click(x, y, "left", 2)
             events.append(f"double-clicked ({x:.0f},{y:.0f})")
         elif verb == "right_click":
-            x = float(args["x"]); y = float(args["y"])
-            need_approval("right_click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": "right", "clicks": 1})
+            x = float(args["x"])
+            y = float(args["y"])
+            need_approval(
+                "right_click", ActionRisk.MEDIUM, {"x": x, "y": y, "button": "right", "clicks": 1}
+            )
             self._controller.click(x, y, "right", 1)
             events.append(f"right-clicked ({x:.0f},{y:.0f})")
         elif verb == "move":
-            x = float(args["x"]); y = float(args["y"])
+            x = float(args["x"])
+            y = float(args["y"])
             need_approval("move_mouse", ActionRisk.MEDIUM, {"x": x, "y": y})
             self._controller.move_mouse(x, y)
             events.append(f"moved to ({x:.0f},{y:.0f})")
         elif verb == "drag":
-            need_approval("drag", ActionRisk.HIGH, {
-                "start_x": float(args["x1"]), "start_y": float(args["y1"]),
-                "end_x": float(args["x2"]), "end_y": float(args["y2"]),
-            })
-            self._controller.drag(float(args["x1"]), float(args["y1"]), float(args["x2"]), float(args["y2"]))
+            need_approval(
+                "drag",
+                ActionRisk.HIGH,
+                {
+                    "start_x": float(args["x1"]),
+                    "start_y": float(args["y1"]),
+                    "end_x": float(args["x2"]),
+                    "end_y": float(args["y2"]),
+                },
+            )
+            self._controller.drag(
+                float(args["x1"]), float(args["y1"]), float(args["x2"]), float(args["y2"])
+            )
             events.append("dragged")
         elif verb == "scroll":
-            need_approval("scroll", ActionRisk.MEDIUM, {
-                "x": float(args["x"]), "y": float(args["y"]), "dx": float(args["dx"]), "dy": float(args["dy"]),
-            })
-            self._controller.scroll(float(args["x"]), float(args["y"]), float(args["dx"]), float(args["dy"]))
+            need_approval(
+                "scroll",
+                ActionRisk.MEDIUM,
+                {
+                    "x": float(args["x"]),
+                    "y": float(args["y"]),
+                    "dx": float(args["dx"]),
+                    "dy": float(args["dy"]),
+                },
+            )
+            self._controller.scroll(
+                float(args["x"]), float(args["y"]), float(args["dx"]), float(args["dy"])
+            )
             events.append(f"scrolled dx={args['dx']} dy={args['dy']}")
         elif verb == "type":
             text = str(args["text"])
@@ -167,11 +199,11 @@ class Executor:
             await asyncio.sleep(ms / 1000.0)
             events.append(f"waited {ms:.0f} ms")
         elif verb == "open":
-            events.append(f"open requested: {args.get('text','')}")
+            events.append(f"open requested: {args.get('text', '')}")
         elif verb == "find_element":
-            events.append(f"find_element: {args.get('label','')}")
+            events.append(f"find_element: {args.get('label', '')}")
         elif verb == "click_element":
-            events.append(f"click_element: {args.get('element_id','')}")
+            events.append(f"click_element: {args.get('element_id', '')}")
         elif verb in {"say", "done", "wait_until"}:
             events.append(verb)
         else:
