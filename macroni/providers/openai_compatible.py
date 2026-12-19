@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 try:
     import httpx
@@ -69,9 +70,7 @@ class OpenAICompatibleProvider(Provider):
             payload["messages"] = content
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
-                async with client.stream(
-                    "POST", url, headers=headers, json=payload
-                ) as response:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code >= 400:
                         body = await response.aread()
                         raise ProviderError(
