@@ -12,7 +12,10 @@ This repository does not publish releases or PyPI packages automatically.
 6. Run `python -m build` and `python -m twine check dist/*`.
 7. Install the wheel into a clean virtual environment and verify imports and all
    console entry points.
-8. Inspect the GitHub Actions matrix. Do not represent an unrun platform as validated.
+8. Confirm the workflow database migrates cleanly: open an existing `workflows.sqlite3`
+   from the previous release with the new version (schema changes need a new
+   `SCHEMA_VERSION` migration step in `macro_recorder/workflows/store.py`).
+9. Inspect the GitHub Actions matrix. Do not represent an unrun platform as validated.
 
 ## Tag validation
 

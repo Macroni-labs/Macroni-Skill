@@ -40,9 +40,16 @@ objects. All coordinates are logical points on the primary display.
 | Task | `pause_task`, `resume_task`, `cancel_task` | Cooperatively control task lifecycle. |
 | Task | `verify_task_step` | Re-observe and verify a configured step condition. |
 | Task | `get_task_report` | Return task counts, retries, verification, duration, and failure details. |
+| Workflow | `create_workflow`, `update_workflow`, `get_workflow`, `list_workflows` | Save and inspect named step lists (`steps`, optional `description`, `config`); `update_workflow` accepts `expected_revision`. Approval tokens are rejected. |
+| Workflow | `delete_workflow` | Requires `confirm=true`; refused while a run is active; `delete_history` optional. |
+| Workflow | `run_workflow` | Runs a saved workflow through the task engine; optional `approval_tokens` keyed by step ID. Returns the persisted run. |
+| Workflow | `get_workflow_run`, `pause_workflow_run`, `resume_workflow_run`, `cancel_workflow_run` | Inspect or cooperatively control a run in the current process. |
+| Workflow | `get_workflow_history`, `get_workflow_memory` | Recent runs; outcome counts, last success and recent failures. |
+| Workflow | `clear_workflow_history` | Requires `confirm=true`; deletes finished runs only. |
 
-Window enumeration/focusing, application enumeration/launching, workflow tools, and
-workflow memory are not implemented and are not registered. Vision/OCR tools are
+Window enumeration/focusing and application enumeration/launching are not implemented
+and are not registered. Workflow tools are documented in [workflows.md](workflows.md);
+workflow "memory" is a bounded record of earlier runs, not learning. Vision/OCR tools are
 implemented only through the providers and limitations described in this reference.
 
 ## Approval flow

@@ -91,3 +91,11 @@ timeouts are not supported by the current platform backends.
 
 For install and permission troubleshooting, see
 [installation.md](installation.md) and [troubleshooting.md](troubleshooting.md).
+
+## Workflow tools
+
+The workflow tools (see [workflows.md](workflows.md)) are ordinary MCP tools and appear
+through the same stdio server in any client that lists tools. They have been exercised
+through the in-process MCP tool functions and the SDK in automated tests, not through
+Claude Code, Cline or any other client; do not treat those combinations as verified
+until you have tried them.
