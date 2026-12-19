@@ -5,7 +5,7 @@ Useful for testing the agent loop and dry runs without an API key.
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
 
 from .base import Frame, Message, Provider, StreamTiming
 
@@ -20,7 +20,7 @@ class FakeProvider(Provider):
         self._config = config
         self.timing = StreamTiming()
         # "openrouter:..." style spec carries a canned reply after the colon.
-        self._reply = model or "done \"task complete (fake)\""
+        self._reply = model or 'done "task complete (fake)"'
 
     async def stream(
         self,
@@ -35,7 +35,7 @@ class FakeProvider(Provider):
         self.timing.mark_token()
         # Yield the canned reply in small chunks, preserving newlines so the
         # parser can split on them. Simulates a streaming LLM.
-        reply = self._reply or "done \"task complete (fake)\""
+        reply = self._reply or 'done "task complete (fake)"'
         i = 0
         while i < len(reply):
             # Yield up to 8 chars at a time, but never split inside a newline.
