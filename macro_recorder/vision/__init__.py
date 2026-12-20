@@ -27,7 +27,8 @@ from .engine import (
     StaleElementError,
     VisionEngine,
 )
-from .ocr import TesseractOCRProvider
+from .ocr import PassthroughOCRProvider, TesseractOCRProvider, TextLine
+from .windows_accessibility import WindowsAccessibilityProvider
 
 __all__ = [
     "AccessibilityElement",
@@ -51,9 +52,12 @@ __all__ = [
     "ScreenMetadata",
     "StaleElementError",
     "TesseractOCRProvider",
+    "TextLine",
     "TextRegion",
     "UIElement",
     "UnsupportedAccessibilityProvider",
     "VisionEngine",
     "VisionConfig",
+    "WindowsAccessibilityProvider",
+    "PassthroughOCRProvider",
 ]
