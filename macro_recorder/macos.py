@@ -41,6 +41,12 @@ _BUTTONS = {
     "middle": (kCGEventOtherMouseDown, kCGEventOtherMouseUp, kCGMouseButtonCenter),
 }
 
+from Quartz import (  # noqa: E402  (window/window-list APIs)
+    CGWindowListCopyWindowInfo,
+    kCGWindowListExcludeDesktopElements,
+    kCGWindowListOptionOnScreenOnly,
+)
+
 
 def target_needs_admin():
     """macOS has no equivalent to Windows UAC elevation blocking synthetic input, so
@@ -110,3 +116,123 @@ def key_event(data, down):
     else:
         key = getattr(keyboard.Key, data["name"])
     (_keys.press if down else _keys.release)(key)
+
+
+def list_apps() -> list[dict[str, str]]:
+    """List running applications (bundle id, name, executable path)."""
+    workspace = NSWorkspace.sharedWorkspace()
+    apps: list[dict[str, str]] = []
+    try:
+        for app in workspace.runningApplications():
+            try:
+                apps.append(
+                    {
+                        "bundle_id": str(app.bundleIdentifier() or ""),
+                        "name": str(app.localizedName() or ""),
+                        "executable": str(app.executableURL().path() if app.executableURL() else ""),
+                        "active": bool(app.isActive()),
+                    }
+                )
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return apps
+
+
+def launch_app(name: str) -> bool:
+    """Launch or bring forward an application by name or bundle id."""
+    workspace = NSWorkspace.sharedWorkspace()
+    try:
+        # Try exact bundle id first.
+        for app in workspace.runningApplications():
+            if str(app.bundleIdentifier() or "") == name:
+                app.activateWithOptions_(0)
+                return True
+        # Fall back to launching by name.
+        workspace.launchApplication_(name)
+        return True
+    except Exception:
+        return False
+
+
+def front_window() -> dict[str, object] | None:
+    """Return info about the frontmost window (title, bounds, owner, pid)."""
+    try:
+        windows = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0
+        )
+        if not windows:
+            return None
+        # Frontmost window has kCGWindowLayer == 0 and is onscreen.
+        frontmost = None
+        for w in windows:
+            try:
+                layer = int(w.get("kCGWindowLayer", 0))
+                if layer == 0:
+                    frontmost = w
+                    break
+            except Exception:
+                continue
+        if frontmost is None:
+            return None
+        bounds = frontmost.get("kCGWindowBounds", {})
+        return {
+            "title": str(frontmost.get("kCGWindowName", "") or ""),
+            "owner": str(frontmost.get("kCGWindowOwnerName", "") or ""),
+            "pid": int(frontmost.get("kCGWindowOwnerPID", 0) or 0),
+            "bounds": {
+                "x": float(bounds.get("X", 0)),
+                "y": float(bounds.get("Y", 0)),
+                "width": float(bounds.get("Width", 0)),
+                "height": float(bounds.get("Height", 0)),
+            },
+        }
+    except Exception:
+        return None
+
+
+def list_windows() -> list[dict[str, object]]:
+    """List all on-screen windows with title, owner, pid, and bounds."""
+    windows: list[dict[str, object]] = []
+    try:
+        infos = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0
+        )
+        if not infos:
+            return windows
+        for w in infos:
+            try:
+                bounds = w.get("kCGWindowBounds", {})
+                windows.append(
+                    {
+                        "title": str(w.get("kCGWindowName", "") or ""),
+                        "owner": str(w.get("kCGWindowOwnerName", "") or ""),
+                        "pid": int(w.get("kCGWindowOwnerPID", 0) or 0),
+                        "layer": int(w.get("kCGWindowLayer", 0)),
+                        "bounds": {
+                            "x": float(bounds.get("X", 0)),
+                            "y": float(bounds.get("Y", 0)),
+                            "width": float(bounds.get("Width", 0)),
+                            "height": float(bounds.get("Height", 0)),
+                        },
+                    }
+                )
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return windows
+
+
+def focus_window(pid: int) -> bool:
+    """Bring the window owned by pid to the front."""
+    workspace = NSWorkspace.sharedWorkspace()
+    try:
+        for app in workspace.runningApplications():
+            if int(app.processIdentifier() or 0) == int(pid):
+                app.activateWithOptions_(0)
+                return True
+    except Exception:
+        pass
+    return False
