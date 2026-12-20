@@ -142,6 +142,16 @@ def run_diagnostics() -> tuple[DiagnosticResult, ...]:
                     else "fail",
                     access,
                 ),
+                DiagnosticResult(
+                    "Input Monitoring permission",
+                    "pass"
+                    if (access := _mac_permission("Quartz", "CGPreflightListenEventAccess"))
+                    == "granted"
+                    else "unknown"
+                    if access.startswith("unknown")
+                    else "fail",
+                    access,
+                ),
             ]
         )
     else:
