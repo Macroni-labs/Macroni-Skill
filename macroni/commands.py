@@ -48,7 +48,7 @@ MUTATING = {
     "click_text",
     "open",
 }
-STRING_VERBS = {"type", "say", "done", "open", "wait_until", "find_element", "click_text", "list_apps", "list_windows"}
+STRING_VERBS = {"type", "say", "done", "open", "wait_until", "click_text"}
 RECT_VERBS = {"drag", "scroll"}
 
 
@@ -151,6 +151,8 @@ def parse_line(line: str, *, index: int = 0):
         text = _unquote(rest)
         if verb == "type" and not text:
             return bad("type needs text")
+        if verb == "open" and not text:
+            return bad('open needs an app name: open "Safari"')
         return Command(verb, {"text": text}, raw, index)
 
     if verb == "wait":
