@@ -100,10 +100,16 @@ class MCPDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 "get_workflow_history",
                 "get_workflow_memory",
                 "clear_workflow_history",
+                "find_element_by_text",
+                "find_elements_by_type",
+                "number_elements",
+                "click_text",
+                "list_apps",
+                "list_windows",
+                "launch_app",
+                "focus_window",
             },
         )
-        self.assertNotIn("list_windows", tools)
-        self.assertNotIn("list_applications", tools)
         self.assertEqual(
             tools["click"].input_schema["properties"]["button"]["enum"],
             ["left", "right", "middle"],
