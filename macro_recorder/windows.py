@@ -21,7 +21,8 @@ def grab_screen():
 
 def _process_is_elevated(pid):
     """True if the process with this id is running as administrator."""
-    kernel32, advapi32 = ctypes.windll.kernel32, ctypes.windll.advapi32
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    advapi32 = ctypes.windll.advapi32  # type: ignore[attr-defined]
     process_query_limited_information = 0x1000
     token_query = 0x0008
     token_elevation = 20  # TokenElevation, a documented TOKEN_INFORMATION_CLASS value
@@ -54,11 +55,11 @@ def target_needs_admin():
     not -- Windows then silently blocks every click and key sent to it (no error, it
     just does nothing), so this lets the app warn clearly instead."""
     try:
-        if ctypes.windll.shell32.IsUserAnAdmin():
+        if ctypes.windll.shell32.IsUserAnAdmin():  # type: ignore[attr-defined]
             return False  # we are elevated too, so nothing is blocked
-        hwnd = _user32.GetForegroundWindow()
+        hwnd = _user32.GetForegroundWindow()  # type: ignore[union-attr]
         pid = wintypes.DWORD()
-        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))  # type: ignore[union-attr]
         return _process_is_elevated(pid.value)
     except Exception:
         return False
@@ -166,7 +167,7 @@ def list_apps() -> list[dict[str, str]]:
                         "executable": str(info.get("exe") or ""),
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     except ImportError:
         pass
@@ -176,7 +177,7 @@ def list_apps() -> list[dict[str, str]]:
 def launch_app(name: str) -> bool:
     """Launch an application by name using ShellExecute."""
     try:
-        ctypes.windll.shell32.ShellExecuteW(None, "open", name, None, None, 1)
+        ctypes.windll.shell32.ShellExecuteW(None, "open", name, None, None, 1)  # type: ignore[attr-defined]
         return True
     except Exception:
         return False
@@ -185,32 +186,34 @@ def launch_app(name: str) -> bool:
 def front_window() -> dict[str, object] | None:
     """Return info about the frontmost window (title, bounds, owner, pid)."""
     try:
-        hwnd = _user32.GetForegroundWindow()
+        hwnd = _user32.GetForegroundWindow()  # type: ignore[union-attr]
         if not hwnd:
             return None
-        length = _user32.GetWindowTextLengthW(hwnd)
+        length = _user32.GetWindowTextLengthW(hwnd)  # type: ignore[union-attr]
         buf = ctypes.create_unicode_buffer(length + 1)
-        _user32.GetWindowTextW(hwnd, buf, length + 1)
+        _user32.GetWindowTextW(hwnd, buf, length + 1)  # type: ignore[union-attr]
         title = buf.value or ""
         pid = wintypes.DWORD()
-        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))  # type: ignore[union-attr]
         rect = wintypes.RECT()
-        _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        _user32.GetWindowRect(hwnd, ctypes.byref(rect))  # type: ignore[union-attr]
         exe_name = ""
         try:
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            handle = ctypes.windll.kernel32.OpenProcess(  # type: ignore[attr-defined]
+                0x1000, False, pid
+            )
             if handle:
                 try:
                     path_buf = ctypes.create_unicode_buffer(260)
                     size = wintypes.DWORD(260)
-                    ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                    ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(  # type: ignore[attr-defined]
                         handle, 0, path_buf, ctypes.byref(size)
                     )
                     if ok:
                         exe_name = ntpath.basename(path_buf.value)
                 finally:
-                    ctypes.windll.kernel32.CloseHandle(handle)
-        except Exception:
+                    ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
+        except Exception:  # noqa: S110
             pass
         return {
             "title": title,
@@ -257,8 +260,10 @@ def list_windows() -> list[dict[str, object]]:
         return True
 
     try:
-        _user32.EnumWindows(ctypes.WNDENUMPROC(callback), 0)
-    except Exception:
+        _user32.EnumWindows(  # type: ignore[union-attr, attr-defined]
+            ctypes.WNDENUMPROC(callback), 0  # type: ignore[attr-defined]
+        )
+    except Exception:  # noqa: S110
         pass
     return windows
 
@@ -271,15 +276,16 @@ def focus_window(pid: int) -> bool:
         def callback(hwnd, lparam):
             found = ctypes.cast(lparam, ctypes.POINTER(wintypes.DWORD)).contents
             window_pid = wintypes.DWORD()
-            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))  # type: ignore[union-attr]
             if window_pid.value == found.value:
-                _user32.SetForegroundWindow(hwnd)
+                _user32.SetForegroundWindow(hwnd)  # type: ignore[union-attr]
                 return False
             return True
 
         found_pid = ctypes.byref(target_pid)
-        _user32.EnumWindows(
-            ctypes.WNDENUMPROC(callback), ctypes.cast(found_pid, ctypes.c_long).value
+        _user32.EnumWindows(  # type: ignore[union-attr, attr-defined]
+            ctypes.WNDENUMPROC(callback),  # type: ignore[attr-defined]
+            ctypes.cast(found_pid, ctypes.c_long).value,  # type: ignore[type-var]
         )
         return True
     except Exception:
