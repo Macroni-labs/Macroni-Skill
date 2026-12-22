@@ -12,7 +12,6 @@ dependency-light by default.
 from __future__ import annotations
 
 import sys
-import types
 from typing import Any, cast
 
 from .core import (
@@ -51,9 +50,7 @@ class WindowsAccessibilityProvider:
     name = "windows_ui_a"
 
     def __init__(self) -> None:
-        self.available = sys.platform == "win32" and (
-            _com_available() or _ctypes_com_available()
-        )
+        self.available = sys.platform == "win32" and (_com_available() or _ctypes_com_available())
         self._ui_automation: Any = None
         self._desktop: Any = None
 
@@ -66,9 +63,7 @@ class WindowsAccessibilityProvider:
             try:
                 import win32com.client  # type: ignore[import]
 
-                self._ui_automation = win32com.client.Dispatch(
-                    "CUIAutomation.UIAutomation"
-                )
+                self._ui_automation = win32com.client.Dispatch("CUIAutomation.UIAutomation")
                 self._desktop = self._ui_automation.GetRootElement()
             except ImportError:
                 # Fall back to a minimal ctypes-based handle: we can still
@@ -93,7 +88,7 @@ class WindowsAccessibilityProvider:
     ) -> tuple[AccessibilityElement, ...]:
         if depth > 8:
             return ()
-        elements: list[AccessibilityElement] = []
+        elements: list[AccessibilityElement] = []  # noqa: F841
         try:
             name = cast(Any, root).CurrentName or ""
             class_name = cast(Any, root).CurrentClassName or ""
@@ -110,14 +105,14 @@ class WindowsAccessibilityProvider:
         enabled = True
         try:
             enabled = bool(cast(Any, root).IsEnabled)
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         focused = False
         try:
             focused = bool(cast(Any, root).HasKeyboardFocus)
-        except Exception:
+        except Exception:  # noqa: S110
             pass
-        element_id = f"win_ax_{depth}_{control_type}_{len(label)}"
+        element_id = f"win_ax_{depth}_{control_type}_{len(label)}"  # noqa: F841
         result = [
             AccessibilityElement(
                 type=element_type,
@@ -140,7 +135,7 @@ class WindowsAccessibilityProvider:
             for index in range(min(count, 100)):
                 try:
                     child = children.GetElement(index)
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 result.extend(
                     self._inspect_com(
@@ -149,7 +144,7 @@ class WindowsAccessibilityProvider:
                         depth=depth + 1,
                     )
                 )
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         return tuple(result)
 
@@ -204,7 +199,9 @@ class WindowsAccessibilityProvider:
         if width <= 0 or height <= 0:
             return None
         try:
-            validate = __import__("macro_recorder.vision.core", fromlist=["validate_bounds"]).validate_bounds
+            validate = __import__(
+                "macro_recorder.vision.core", fromlist=["validate_bounds"]
+            ).validate_bounds
         except Exception:
             validate = None  # type: ignore[assignment]
         bounds = Bounds(left, top, width, height)
@@ -221,7 +218,7 @@ class WindowsAccessibilityProvider:
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return ()

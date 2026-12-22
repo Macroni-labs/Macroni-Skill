@@ -241,24 +241,20 @@ class Executor:
                 try:
                     for w in osapi.list_windows():
                         if target.lower() in str(w.get("title", "")).lower():
-                            ok = osapi.focus_window(int(w.get("pid", 0)))
+                            ok = osapi.focus_window(int(str(w.get("pid", 0))))  # type: ignore[call-overload]
                             break
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
             if not ok:
                 return ExecResult(ok=False, events=[], error=f"could not focus: {target}")
             events.append(f"focused: {target}")
         elif verb == "find_element":
             if self._vision is None:
-                return ExecResult(
-                    ok=False, events=[], error="find_element requires vision engine"
-                )
+                return ExecResult(ok=False, events=[], error="find_element requires vision engine")
             label = str(args.get("label", ""))
-            matches = self._vision.find_element_by_text(label, limit=1)
+            matches = self._vision.find_element_by_text(label, limit=1)  # type: ignore[attr-defined]
             if not matches:
-                return ExecResult(
-                    ok=False, events=[], error=f'no element matching "{label}" found'
-                )
+                return ExecResult(ok=False, events=[], error=f'no element matching "{label}" found')
             element = matches[0].element
             events.append(
                 f'found element "{label}" -> {element.type} at '
@@ -266,25 +262,20 @@ class Executor:
             )
         elif verb == "click_text":
             if self._vision is None:
-                return ExecResult(
-                    ok=False, events=[], error="click_text requires vision engine"
-                )
+                return ExecResult(ok=False, events=[], error="click_text requires vision engine")
             text = str(args.get("text", ""))
             need_approval(
                 "click_text",
                 ActionRisk.MEDIUM,
                 {"text": text},
             )
-            matches = self._vision.find_element_by_text(text, limit=1)
+            matches = self._vision.find_element_by_text(text, limit=1)  # type: ignore[attr-defined]
             if not matches:
-                return ExecResult(
-                    ok=False, events=[], error=f'no text matching "{text}" found'
-                )
+                return ExecResult(ok=False, events=[], error=f'no text matching "{text}" found')
             element = matches[0].element
             self._controller.click(element.center.x, element.center.y, "left", 1)
             events.append(
-                f'clicked text "{text}" at '
-                f"({element.center.x:.0f},{element.center.y:.0f})"
+                f'clicked text "{text}" at ({element.center.x:.0f},{element.center.y:.0f})'
             )
         elif verb == "click_element":
             events.append(f"click_element: {args.get('element_id', '')}")

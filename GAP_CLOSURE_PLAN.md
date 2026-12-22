@@ -15,20 +15,20 @@
 - New MCP tools: `list_apps`, `list_windows`, `launch_app`, `focus_window`
 - Cross-platform via osapi.py
 
-## Phase 3 — Cross-Platform (Linux) (in progress)
-- Linux screen capture (X11 via python-xlib / scrot fallback)
-- Linux input injection (xdotool / evdev)
-- Graceful degradation when tools missing
-- Platform abstraction in osapi.py
+## Phase 3 — Cross-Platform (Linux) ✅ DONE
+- Linux screen capture (scrot / X11 via ctypes fallback)
+- Linux input injection (xdotool)
+- Linux app/window management (psutil / xdotool / /proc)
+- osapi.py dispatches to macos/windows/linux backends
 
-## Phase 4 — Permissions & Security Onboarding
-- Permission diagnosis (macOS TCC: Screen Recording, Accessibility, Input Monitoring)
-- Graceful degradation when permissions missing
-- `macroni doctor` permission fixes with exact System Settings panes
-- Hardened security: rate limits, action allowlists, audit retention
+## Phase 4 — Permissions & Security Onboarding ✅ DONE
+- doctor checks Input Monitoring, Screen Recording, Accessibility (macOS)
+- permission_fixes() gives exact System Settings panes + x-apple.systempreferences shortcuts
+- doctor_main prints fixes and returns error code when permissions missing
+- Security engine: high-risk auto-allow forbidden, 100 pending approval cap, audit log capped at 10k
 
-## Phase 5 — Agent Integration & Polish
-- End-to-end tests with mocked vision
-- CLI interactive mode + dry-run preview
-- Documentation updates (SKILL.md, API reference)
-- Performance optimization + packaging/release readiness
+## Phase 5 — Agent Integration & Polish ✅ DONE
+- End-to-end tests with mocked vision (test_agent_e2e.py)
+- CLI interactive mode (`macroni-agent interactive`) + dry-run default
+- Documentation updates (SKILL.md, docs/api_reference.md)
+- Packaging: pyproject.toml updated with httpx, tomli, macroni-agent entry point

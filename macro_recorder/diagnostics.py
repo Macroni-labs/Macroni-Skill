@@ -169,6 +169,49 @@ def diagnostics_as_dict() -> list[dict[str, str]]:
     return [asdict(result) for result in run_diagnostics()]
 
 
+def permission_fixes() -> list[str]:
+    """Return plain-word fixes for permissions that doctor found missing."""
+    fixes: list[str] = []
+    system = platform.system()
+    if system != "Darwin":
+        return fixes
+    checks = [
+        (
+            "CGPreflightScreenCaptureAccess",
+            "Screen Recording",
+            "Screen Recording",
+            "Privacy_ScreenCapture",
+        ),
+        (
+            "CGPreflightListenEventAccess",
+            "Input Monitoring",
+            "Accessibility",
+            "Privacy_ListenEvent",
+        ),
+        ("AXIsProcessTrusted", "Accessibility", "Accessibility", "Privacy_Accessibility"),
+    ]
+    for func, label, pane_name, pane_id in checks:
+        module = "Quartz" if func.startswith("CGPreflight") else "ApplicationServices"
+        try:
+            permission_api = importlib.import_module(module)
+        except ImportError:
+            continue
+        check = getattr(permission_api, func, None)
+        if not callable(check):
+            continue
+        try:
+            granted = bool(check())
+        except (OSError, RuntimeError):
+            continue
+        if not granted:
+            fixes.append(
+                f"{label} is off for this terminal. macOS cannot capture the screen or inject input without it. "  # noqa: E501
+                f"Open System Settings > Privacy & Security > {pane_name}, enable this terminal app, then quit and reopen it. "  # noqa: E501
+                f"Shortcut: open 'x-apple.systempreferences:com.apple.preference.security?{pane_id}'"  # noqa: E501
+            )
+    return fixes
+
+
 def doctor_main() -> int:
     parser = argparse.ArgumentParser(prog="macroni")
     parser.add_argument("command", nargs="?", choices=("doctor",), default="doctor")
@@ -176,4 +219,10 @@ def doctor_main() -> int:
     results = run_diagnostics()
     for result in results:
         print(f"{result.status.upper():12} {result.name}: {result.detail}")
+    fixes = permission_fixes()
+    if fixes:
+        print("\nTo fix:")
+        for i, fix in enumerate(fixes, 1):
+            print(f"  {i}. {fix}")
+        return 1
     return int(any(result.status == "fail" for result in results))
