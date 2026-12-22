@@ -93,7 +93,9 @@ class RecordingExecutor(Executor):
     """Executor that records commands instead of performing them."""
 
     def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
+        # Executor otherwise queries the real display size during construction
+        # (via Tk), which is unavailable on headless CI runners.
+        super().__init__(controller=MagicMock(), **kwargs)
         self.executed: list[Command] = []
 
     async def execute(self, cmd: Command, frame_image: Any = None) -> ExecResult:
