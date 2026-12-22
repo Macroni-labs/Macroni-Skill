@@ -129,13 +129,15 @@ def list_apps() -> list[dict[str, str]]:
                     {
                         "bundle_id": str(app.bundleIdentifier() or ""),
                         "name": str(app.localizedName() or ""),
-                        "executable": str(app.executableURL().path() if app.executableURL() else ""),
-                        "active": bool(app.isActive()),
+                        "executable": str(
+                            app.executableURL().path() if app.executableURL() else ""
+                        ),
+                        "active": str(bool(app.isActive())),
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return apps
 
@@ -172,7 +174,7 @@ def front_window() -> dict[str, object] | None:
                 if layer == 0:
                     frontmost = w
                     break
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         if frontmost is None:
             return None
@@ -218,9 +220,9 @@ def list_windows() -> list[dict[str, object]]:
                         },
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return windows
 
@@ -233,6 +235,6 @@ def focus_window(pid: int) -> bool:
             if int(app.processIdentifier() or 0) == int(pid):
                 app.activateWithOptions_(0)
                 return True
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return False
