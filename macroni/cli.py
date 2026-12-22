@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     m = sub.add_parser("mcp", help="run the MCP stdio server")
     m.set_defaults(func=cmd_mcp)
 
+    i = sub.add_parser("interactive", help="interactive REPL for agent tasks")
+    i.add_argument("--provider", help="vendor:model (e.g. openrouter:google/gemini-3.1-flash-lite)")
+    i.add_argument("--no-confirm", action="store_true", help="never ask before high-risk actions")
+    i.add_argument("--config", help="TOML config path")
+    i.set_defaults(func=cmd_interactive)
+
     return p
 
 
@@ -112,6 +118,60 @@ def cmd_mcp(args) -> int:
     argv = [a for a in sys.argv[1:] if a != "mcp"]
     sys.argv = ["macroni-mcp"] + argv
     main()
+    return 0
+
+
+def cmd_interactive(args) -> int:
+    """Interactive REPL: type tasks, see results, type 'quit' to exit."""
+    import asyncio
+
+    from .agent import Agent, AgentOptions
+
+    cfg = load_config(getattr(args, "config", None))
+    opts = AgentOptions(
+        provider=getattr(args, "provider", None) or cfg.provider,
+        dry_run=True,
+        max_turns=cfg.max_turns,
+        max_seconds=cfg.max_seconds,
+        max_tokens=cfg.max_tokens,
+        risk_threshold=cfg.risk_threshold,
+        confirmations=not getattr(args, "no_confirm", False),
+    )
+    print("Macroni interactive agent (dry-run mode). Type a task, or 'quit' to exit.")
+    agent = Agent(provider=opts.provider, config=cfg, options=opts)
+    try:
+        while True:
+            try:
+                text = input("\nmacroni> ").strip()
+            except EOFError:
+                print()
+                break
+            if not text or text.lower() in {"quit", "exit", "q"}:
+                break
+            if text.lower() in {"help", "?"}:
+                print(
+                    "Commands: any task description (e.g. 'open Safari and search for flights'). "
+                    "Type 'quit' to exit. Dry-run mode: nothing is injected."
+                )
+                continue
+            try:
+                result = asyncio.run(agent.run(text))
+            except Exception as exc:  # pragma: no cover - defensive
+                print(f"  error: {type(exc).__name__}: {exc}")
+                continue
+            if result.error:
+                print(
+                    f"  result: {result.status} after {result.turns} turn(s), {result.commands} command(s)"  # noqa: E501
+                )
+                print(f"  error: {result.error}")
+            else:
+                print(
+                    f"  result: {result.status} after {result.turns} turn(s), {result.commands} command(s)"  # noqa: E501
+                    + (f": {result.summary}" if result.summary else "")
+                )
+    finally:
+        agent.close()
+    print("Goodbye.")
     return 0
 
 
