@@ -12,7 +12,6 @@ import ctypes
 import ctypes.util
 import subprocess
 import time
-from ctypes import wintypes
 
 from PIL import Image
 
@@ -69,17 +68,28 @@ if _x11 is not None:
     _x11.XSync.restype = ctypes.c_int
 
     _x11.XQueryPointer.argtypes = [
-        Display, Window,
-        ctypes.POINTER(Window), ctypes.POINTER(Window),
-        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+        Display,
+        Window,
+        ctypes.POINTER(Window),
+        ctypes.POINTER(Window),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
         ctypes.POINTER(ctypes.c_uint),
     ]
     _x11.XQueryPointer.restype = ctypes.c_int
 
     _x11.XWarpPointer.argtypes = [
-        Display, Window, Window, ctypes.c_int, ctypes.c_int,
-        ctypes.c_uint, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
+        Display,
+        Window,
+        Window,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_int,
+        ctypes.c_int,
     ]
     _x11.XWarpPointer.restype = ctypes.c_int
 
@@ -98,8 +108,8 @@ def grab_screen():
     """Screenshot via scrot if available, else via X11 GetImage (best effort)."""
     # Try scrot first (simplest and most reliable on Linux).
     try:
-        result = subprocess.run(
-            ["scrot", "-", "-z"],
+        result = subprocess.run(  # noqa: S603,S607
+            ["scrot", "-", "-z"],  # noqa: S607
             capture_output=True,
             timeout=10,
         )
@@ -119,28 +129,39 @@ def grab_screen():
 
 def _grab_x11():
     """Best-effort X11 screenshot using GetImage on the root window."""
-    import struct
 
     disp = _display()
     try:
         screen = _x11.XDefaultScreen(disp)
         root = _x11.XRootWindow(disp, screen)
+
         # Get root window attributes for size.
         class XWindowAttributes(ctypes.Structure):
             _fields_ = [
-                ("x", ctypes.c_int), ("y", ctypes.c_int),
-                ("width", ctypes.c_int), ("height", ctypes.c_int),
-                ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
-                ("visual", ctypes.c_void_p), ("root", Window),
-                ("class", ctypes.c_int), ("bit_gravity", ctypes.c_int),
-                ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
-                ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
-                ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
-                ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int),
+                ("x", ctypes.c_int),
+                ("y", ctypes.c_int),
+                ("width", ctypes.c_int),
+                ("height", ctypes.c_int),
+                ("border_width", ctypes.c_int),
+                ("depth", ctypes.c_int),
+                ("visual", ctypes.c_void_p),
+                ("root", Window),
+                ("class", ctypes.c_int),
+                ("bit_gravity", ctypes.c_int),
+                ("win_gravity", ctypes.c_int),
+                ("backing_store", ctypes.c_int),
+                ("backing_planes", ctypes.c_ulong),
+                ("backing_pixel", ctypes.c_ulong),
+                ("save_under", ctypes.c_int),
+                ("colormap", ctypes.c_ulong),
+                ("map_installed", ctypes.c_int),
+                ("map_state", ctypes.c_int),
                 ("all_event_masks", ctypes.c_long),
-                ("your_event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+                ("your_event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long),
                 ("override_redirect", ctypes.c_int),
             ]
+
         attrs = XWindowAttributes()
         if _x11.XGetWindowAttributes(disp, root, ctypes.byref(attrs)) == 0:
             raise UnsupportedOperationError("cannot query X11 root window")
@@ -148,8 +169,16 @@ def _grab_x11():
         if width <= 0 or height <= 0:
             raise UnsupportedOperationError("invalid X11 root window size")
         # Use XGetImage to read pixels (XYPixmap / ZPixmap).
-        image = _x11.XGetImage(
-            disp, root, 0, 0, width, height, ctypes.c_ulong(0x00FFFFFF), 0, ctypes.c_int(0),
+        _image = _x11.XGetImage(
+            disp,
+            root,
+            0,
+            0,
+            width,
+            height,
+            ctypes.c_ulong(0x00FFFFFF),
+            0,
+            ctypes.c_int(0),
         )
         # XGetImage returns an XImage* pointer; reading its data via ctypes is
         # fragile, so fall back if we can't decode it cleanly.
@@ -157,10 +186,10 @@ def _grab_x11():
         raise UnsupportedOperationError("X11 GetImage pixel decoding not implemented")
     except Exception:
         try:
-            _x11.XCloseDisplay(disp)
-        except Exception:
-            pass
-        raise UnsupportedOperationError("Linux screen capture unavailable")
+            _x11.XCloseDisplay(disp)  # noqa: S110
+        except Exception:  # noqa: S110
+            pass  # noqa: S110
+        raise UnsupportedOperationError("Linux screen capture unavailable") from None
 
 
 # ------------------------------------------------------------------- input
@@ -176,12 +205,15 @@ def glide_to(x, y, fast=False):
             _x11.XCloseDisplay(disp)
             time.sleep(0.05 if fast else 0.1)
             return
-        except Exception:
-            pass
+        except Exception:  # noqa: S110
+            pass  # noqa: S110
     # Fall back to xdotool.
     try:
-        subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y))], check=True, timeout=5)
-        return
+        subprocess.run(  # noqa: S603,S607
+            ["xdotool", "mousemove", str(int(x)), str(int(y))],  # noqa: S607
+            check=True,
+            timeout=5,
+        )
     except (FileNotFoundError, subprocess.SubprocessError, OSError):
         pass
     raise UnsupportedOperationError("Linux mouse movement needs X11 or xdotool")
@@ -192,11 +224,19 @@ def mouse_button(name, down, x, y, clicks=1):
     complex; xdotool is the reliable path on Linux)."""
     try:
         button = {"left": "1", "right": "3", "middle": "2"}.get(name, "1")
-        action = "click" if down else f"mouseup {button}"
+        _action = "click" if down else f"mouseup {button}"
         if down:
-            subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y)), "click", button], check=True, timeout=5)
+            subprocess.run(  # noqa: S603,S607
+                ["xdotool", "mousemove", str(int(x)), str(int(y)), "click", button],  # noqa: S607
+                check=True,
+                timeout=5,
+            )
         else:
-            subprocess.run(["xdotool", "mouseup", button], check=True, timeout=5)
+            subprocess.run(  # noqa: S603,S607
+                ["xdotool", "mouseup", button],  # noqa: S607
+                check=True,
+                timeout=5,
+            )
         return
     except (FileNotFoundError, subprocess.SubprocessError, OSError):
         pass
@@ -208,9 +248,17 @@ def scroll(x, y, dx, dy):
     try:
         # xdotool scroll buttons: 4=up, 5=down, 6=left, 7=right
         if dy > 0:
-            subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y)), "click", "4"], check=True, timeout=5)
+            subprocess.run(  # noqa: S603,S607
+                ["xdotool", "mousemove", str(int(x)), str(int(y)), "click", "4"],  # noqa: S607
+                check=True,
+                timeout=5,
+            )
         elif dy < 0:
-            subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y)), "click", "5"], check=True, timeout=5)
+            subprocess.run(  # noqa: S603,S607
+                ["xdotool", "mousemove", str(int(x)), str(int(y)), "click", "5"],  # noqa: S607
+                check=True,
+                timeout=5,
+            )
         return
     except (FileNotFoundError, subprocess.SubprocessError, OSError):
         pass
@@ -228,7 +276,7 @@ def key_event(data, down):
         else:
             raise ValueError("no key data")
         cmd = ["xdotool", "keydown" if down else "keyup", key]
-        subprocess.run(cmd, check=True, timeout=5)
+        subprocess.run(cmd, check=True, timeout=5)  # noqa: S603,S607
         return
     except (FileNotFoundError, subprocess.SubprocessError, OSError, ValueError):
         pass
@@ -239,8 +287,10 @@ def front_app():
     """Name of the frontmost application/window via xdotool."""
     try:
         result = subprocess.run(
-            ["xdotool", "getactivewindow", "getwindowname"],
-            capture_output=True, text=True, timeout=5,
+            ["xdotool", "getactivewindow", "getwindowname"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         if result.returncode == 0:
             return result.stdout.strip() or ""
@@ -271,7 +321,7 @@ def list_apps() -> list[dict[str, str]]:
                         "executable": str(info.get("exe") or ""),
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     except ImportError:
         # Fall back to /proc scanning.
@@ -282,10 +332,18 @@ def list_apps() -> list[dict[str, str]]:
                 continue
             try:
                 with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    cmdline = f.read().decode("utf-8", errors="replace").replace("\x00", " ").strip()
+                    cmdline = (
+                        f.read().decode("utf-8", errors="replace").replace("\x00", " ").strip()
+                    )
                 if cmdline:
-                    apps.append({"pid": pid, "name": cmdline.split()[0] if cmdline else "", "executable": cmdline})
-            except Exception:
+                    apps.append(
+                        {
+                            "pid": pid,
+                            "name": cmdline.split()[0] if cmdline else "",
+                            "executable": cmdline,
+                        }
+                    )
+            except Exception:  # noqa: S112
                 continue
     return apps
 
@@ -293,7 +351,7 @@ def list_apps() -> list[dict[str, str]]:
 def launch_app(name: str) -> bool:
     """Launch an application by name via subprocess."""
     try:
-        subprocess.Popen([name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen([name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
         return True
     except Exception:
         return False
@@ -302,25 +360,45 @@ def launch_app(name: str) -> bool:
 def front_window() -> dict[str, object] | None:
     """Return info about the frontmost window via xdotool."""
     try:
-        win = subprocess.run(["xdotool", "getactivewindow"], capture_output=True, text=True, timeout=5)
+        win = subprocess.run(
+            ["xdotool", "getactivewindow"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         if win.returncode != 0:
             return None
         wid = win.stdout.strip()
-        name = subprocess.run(["xdotool", "getwindowname", wid], capture_output=True, text=True, timeout=5)
-        pid = subprocess.run(["xdotool", "getwindowpid", wid], capture_output=True, text=True, timeout=5)
-        geo = subprocess.run(["xdotool", "getwindowgeometry", wid], capture_output=True, text=True, timeout=5)
+        name = subprocess.run(  # noqa: S603
+            ["xdotool", "getwindowname", wid],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        pid = subprocess.run(  # noqa: S603
+            ["xdotool", "getwindowpid", wid],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        geo = subprocess.run(  # noqa: S603
+            ["xdotool", "getwindowgeometry", wid],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         bounds = {"x": 0, "y": 0, "width": 0, "height": 0}
         for line in geo.stdout.splitlines():
             if "Position:" in line:
                 parts = line.split(":")[1].strip().split(",")
                 if len(parts) == 2:
-                    bounds["x"] = float(parts[0].strip())
-                    bounds["y"] = float(parts[1].strip())
+                    bounds["x"] = int(float(parts[0].strip()))
+                    bounds["y"] = int(float(parts[1].strip()))
             if "Geometry:" in line:
                 parts = line.split(":")[1].strip().split("x")
                 if len(parts) == 2:
-                    bounds["width"] = float(parts[0].strip())
-                    bounds["height"] = float(parts[1].strip())
+                    bounds["width"] = int(float(parts[0].strip()))
+                    bounds["height"] = int(float(parts[1].strip()))
         return {
             "title": name.stdout.strip() or "",
             "owner": "",
@@ -335,15 +413,30 @@ def list_windows() -> list[dict[str, object]]:
     """List visible windows via xdotool."""
     windows: list[dict[str, object]] = []
     try:
-        result = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", ""], capture_output=True, text=True, timeout=5)
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", ""],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         if result.returncode != 0:
             return windows
         for wid in result.stdout.split():
             wid = wid.strip()
             if not wid:
                 continue
-            name = subprocess.run(["xdotool", "getwindowname", wid], capture_output=True, text=True, timeout=5)
-            pid = subprocess.run(["xdotool", "getwindowpid", wid], capture_output=True, text=True, timeout=5)
+            name = subprocess.run(  # noqa: S603
+                ["xdotool", "getwindowname", wid],  # noqa: S607
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            pid = subprocess.run(  # noqa: S603
+                ["xdotool", "getwindowpid", wid],  # noqa: S607
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
             windows.append(
                 {
                     "title": name.stdout.strip() or "",
@@ -360,14 +453,19 @@ def list_windows() -> list[dict[str, object]]:
 def focus_window(pid: int) -> bool:
     """Bring a window to the front by pid via xdotool."""
     try:
-        result = subprocess.run(["xdotool", "search", "--pid", str(int(pid))], capture_output=True, text=True, timeout=5)
+        result = subprocess.run(  # noqa: S603
+            ["xdotool", "search", "--pid", str(int(pid))],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         if result.returncode != 0:
             return False
         for wid in result.stdout.split():
             wid = wid.strip()
             if not wid:
                 continue
-            subprocess.run(["xdotool", "windowactivate", wid], check=True, timeout=5)
+            subprocess.run(["xdotool", "windowactivate", wid], check=True, timeout=5)  # noqa: S603,S607
             return True
     except (FileNotFoundError, subprocess.SubprocessError, OSError, ValueError):
         pass
