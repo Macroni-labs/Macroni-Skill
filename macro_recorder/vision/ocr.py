@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 from PIL import Image
 
 from .core import (
     Bounds,
-    OCRProvider,
     ProviderUnavailableError,
     ScreenMetadata,
     TextRegion,
@@ -94,9 +94,7 @@ class TesseractOCRProvider:
             regions.append(TextRegion(text=text, bounds=bounds, confidence=confidence / 100))
         return tuple(regions)
 
-    def extract_lines(
-        self, image: Image.Image, metadata: ScreenMetadata
-    ) -> tuple[TextLine, ...]:
+    def extract_lines(self, image: Image.Image, metadata: ScreenMetadata) -> tuple[TextLine, ...]:
         """Extract text grouped into lines, merging nearby words on the same row."""
         regions = self.extract(image, metadata)
         if not regions:
