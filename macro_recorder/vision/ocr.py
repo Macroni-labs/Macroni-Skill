@@ -1,16 +1,27 @@
-"""Optional local OCR providers."""
+"""Local OCR providers with line grouping and layout analysis."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from PIL import Image
 
 from .core import (
     Bounds,
+    OCRProvider,
     ProviderUnavailableError,
     ScreenMetadata,
     TextRegion,
     validate_bounds,
 )
+
+
+@dataclass(frozen=True)
+class TextLine:
+    """A grouped line of OCR text with its bounding box."""
+
+    text: str
+    bounds: Bounds
+    confidence: float
 
 
 class TesseractOCRProvider:
@@ -57,6 +68,7 @@ class TesseractOCRProvider:
             raise ProviderUnavailableError(
                 "Tesseract OCR could not process the current screenshot"
             ) from exc
+
         regions: list[TextRegion] = []
         for index, raw_text in enumerate(data["text"]):
             text = str(raw_text).strip()
@@ -81,3 +93,65 @@ class TesseractOCRProvider:
                 continue
             regions.append(TextRegion(text=text, bounds=bounds, confidence=confidence / 100))
         return tuple(regions)
+
+    def extract_lines(
+        self, image: Image.Image, metadata: ScreenMetadata
+    ) -> tuple[TextLine, ...]:
+        """Extract text grouped into lines, merging nearby words on the same row."""
+        regions = self.extract(image, metadata)
+        if not regions:
+            return ()
+        # Sort by top then left.
+        sorted_regions = sorted(regions, key=lambda r: (r.bounds.y, r.bounds.x))
+        lines: list[TextLine] = []
+        current_words: list[TextRegion] = []
+        current_top: float | None = None
+        line_tolerance = max(4.0, metadata.logical_height * 0.02)  # ~2% of screen height
+
+        def flush() -> None:
+            nonlocal current_words, current_top
+            if not current_words:
+                return
+            text = " ".join(w.text for w in current_words)
+            min_x = min(w.bounds.x for w in current_words)
+            min_y = min(w.bounds.y for w in current_words)
+            max_x = max(w.bounds.x + w.bounds.width for w in current_words)
+            max_y = max(w.bounds.y + w.bounds.height for w in current_words)
+            conf = sum(w.confidence for w in current_words) / len(current_words)
+            lines.append(
+                TextLine(
+                    text=text,
+                    bounds=Bounds(min_x, min_y, max_x - min_x, max_y - min_y),
+                    confidence=conf,
+                )
+            )
+            current_words = []
+            current_top = None
+
+        for region in sorted_regions:
+            if current_top is None:
+                current_words = [region]
+                current_top = region.bounds.y
+                continue
+            if abs(region.bounds.y - current_top) <= line_tolerance:
+                current_words.append(region)
+            else:
+                flush()
+                current_words = [region]
+                current_top = region.bounds.y
+        flush()
+        return tuple(lines)
+
+
+class PassthroughOCRProvider:
+    """OCR provider that returns text regions supplied externally (for tests or an
+    external VLM that already produced bounding boxes)."""
+
+    name = "passthrough"
+
+    def __init__(self, regions: tuple[TextRegion, ...] = ()) -> None:
+        self.available = True
+        self._regions = tuple(regions)
+
+    def extract(self, image: Image.Image, metadata: ScreenMetadata) -> tuple[TextRegion, ...]:
+        return self._regions

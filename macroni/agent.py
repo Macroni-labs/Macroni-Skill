@@ -14,6 +14,7 @@ Example::
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -26,6 +27,15 @@ from .config import Config, load_config
 from .providers import create as create_provider
 from .providers.base import Provider
 from .safety.gate import SafetyGate, Verdict, terminal_confirm
+from macro_recorder import ComputerController, osapi, get_primary_screen_size
+from macro_recorder.vision import (
+    MacOSAccessibilityProvider,
+    OpenCVUIDetector,
+    TesseractOCRProvider,
+    UnsupportedAccessibilityProvider,
+    VisionEngine,
+    WindowsAccessibilityProvider,
+)
 
 
 @dataclass
@@ -104,10 +114,27 @@ class Agent:
             live=not self.cfg.dry_run,
             confirmations=self.cfg.confirmations,
         )
+        self._controller = ComputerController(osapi, get_primary_screen_size())
+        # Build a local vision engine so the agent can find elements
+        # semantically (OCR / accessibility) without a reference image.
+        if sys.platform == "darwin":
+            accessibility = MacOSAccessibilityProvider()
+        elif sys.platform.startswith("win"):
+            accessibility = WindowsAccessibilityProvider()
+        else:
+            accessibility = UnsupportedAccessibilityProvider()
+        vision = VisionEngine(
+            self._controller,
+            ocr=TesseractOCRProvider(),
+            accessibility=accessibility,
+            detector=OpenCVUIDetector(),
+        )
         self._executor = Executor(
+            controller=self._controller,
             safety=self._safety,
             live=not self.cfg.dry_run,
             confirm=self._confirm,
+            vision=vision,
         )
         self._brain = Brain(
             provider=self._provider,

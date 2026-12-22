@@ -22,6 +22,7 @@ from macro_recorder import (
     get_primary_screen_size,
     osapi,
 )
+from macro_recorder.vision import VisionEngine
 from macroni.commands import Command
 from macroni.safety.gate import SafetyGate, Verdict
 
@@ -54,6 +55,7 @@ class Executor:
         safety: SafetyGate | None = None,
         live: bool = False,
         confirm: Callable[[Command, Verdict], bool | Awaitable[bool]] | None = None,
+        vision: VisionEngine | None = None,
     ) -> None:
         if controller is None:
             controller = ComputerController(osapi, get_primary_screen_size())
@@ -62,6 +64,7 @@ class Executor:
         self._safety = safety or SafetyGate(live=live, confirmations=True)
         self._live = live
         self._confirm = confirm
+        self._vision = vision
         self._lock = asyncio.Lock()
         self._held: set[str] = set()
 
@@ -202,8 +205,87 @@ class Executor:
             events.append(f"waited {ms:.0f} ms")
         elif verb == "open":
             events.append(f"open requested: {args.get('text', '')}")
+            # Launch or bring forward the app through the platform backend.
+            try:
+                ok = osapi.launch_app(str(args.get("text", "")))
+                if not ok:
+                    events[-1] = f"open failed: {args.get('text', '')}"
+            except Exception as exc:
+                events[-1] = f"open error: {exc}"
+        elif verb == "list_apps":
+            try:
+                apps = osapi.list_apps()
+                events.append(f"apps: {len(apps)} running")
+            except Exception as exc:
+                return ExecResult(ok=False, events=[], error=f"list_apps error: {exc}")
+        elif verb == "list_windows":
+            try:
+                windows = osapi.list_windows()
+                events.append(f"windows: {len(windows)} visible")
+            except Exception as exc:
+                return ExecResult(ok=False, events=[], error=f"list_windows error: {exc}")
+        elif verb == "focus_window":
+            target = str(args.get("target", ""))
+            try:
+                pid = int(target)
+            except ValueError:
+                pid = None
+            ok = False
+            if pid is not None:
+                try:
+                    ok = osapi.focus_window(pid)
+                except Exception:
+                    ok = False
+            if not ok:
+                # Fallback: try matching by name among windows.
+                try:
+                    for w in osapi.list_windows():
+                        if target.lower() in str(w.get("title", "")).lower():
+                            ok = osapi.focus_window(int(w.get("pid", 0)))
+                            break
+                except Exception:
+                    pass
+            if not ok:
+                return ExecResult(ok=False, events=[], error=f"could not focus: {target}")
+            events.append(f"focused: {target}")
         elif verb == "find_element":
-            events.append(f"find_element: {args.get('label', '')}")
+            if self._vision is None:
+                return ExecResult(
+                    ok=False, events=[], error="find_element requires vision engine"
+                )
+            label = str(args.get("label", ""))
+            matches = self._vision.find_element_by_text(label, limit=1)
+            if not matches:
+                return ExecResult(
+                    ok=False, events=[], error=f'no element matching "{label}" found'
+                )
+            element = matches[0].element
+            events.append(
+                f'found element "{label}" -> {element.type} at '
+                f"({element.center.x:.0f},{element.center.y:.0f})"
+            )
+        elif verb == "click_text":
+            if self._vision is None:
+                return ExecResult(
+                    ok=False, events=[], error="click_text requires vision engine"
+                )
+            text = str(args.get("text", ""))
+            need_approval(
+                "click_text",
+                ActionRisk.MEDIUM,
+                {"text": text},
+            )
+            matches = self._vision.find_element_by_text(text, limit=1)
+            if not matches:
+                return ExecResult(
+                    ok=False, events=[], error=f'no text matching "{text}" found'
+                )
+            element = matches[0].element
+            self._controller.click(element.center.x, element.center.y, "left", 1)
+            events.append(
+                f'clicked text "{text}" at '
+                f"({element.center.x:.0f},{element.center.y:.0f})"
+            )
         elif verb == "click_element":
             events.append(f"click_element: {args.get('element_id', '')}")
         elif verb in {"say", "done", "wait_until"}:

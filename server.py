@@ -1418,6 +1418,211 @@ def doctor() -> DoctorOutput:
     return {"diagnostics": cast(list[DiagnosticOutput], diagnostics_as_dict())}
 
 
+class NumberedElementOutput(TypedDict):
+    number: int
+    id: str
+    type: str
+    label: str
+    bounds: dict[str, float]
+    center: dict[str, float]
+    confidence: float
+    source: str
+    capabilities: list[str]
+
+
+class NumberElementsOutput(TypedDict):
+    observation_id: str
+    elements: list[NumberedElementOutput]
+
+
+class ClickTextOutput(TypedDict):
+    clicked: bool
+    x: float
+    y: float
+    text: str
+
+
+@mcp.tool()
+def find_element_by_text(query: str, limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+    """Find UI elements by visible text/label without a reference image.
+
+    Uses OCR text, accessibility labels, and visually detected labels so the
+    agent can say "click the Submit button" and have it located semantically.
+    Returns matches sorted left-to-right, top-to-bottom.
+    """
+    engine = _get_vision_engine()
+    matches = engine.find_element_by_text(query, limit=limit)
+    return {
+        "matches": [
+            {
+                "element": _element_output(match.element),
+                "observation_id": match.observation.id,
+                "ambiguous": match.ambiguous,
+            }
+            for match in matches
+        ]
+    }
+
+
+@mcp.tool()
+def find_elements_by_type(element_type: str, limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+    """Find all visible elements of a given type (button, text_field, …)."""
+    engine = _get_vision_engine()
+    matches = engine.find_elements_by_type(element_type, limit=limit)
+    return {
+        "matches": [
+            {
+                "element": _element_output(match.element),
+                "observation_id": match.observation.id,
+                "ambiguous": match.ambiguous,
+            }
+            for match in matches
+        ]
+    }
+
+
+@mcp.tool()
+def number_elements() -> NumberElementsOutput:
+    """Number the latest observation's elements left-to-right, top-to-bottom.
+
+    Lets the agent refer to elements by number (e.g. "click #3") instead of
+    by opaque ID or reference image.
+    """
+    engine = _get_vision_engine()
+    result = engine.number_elements()
+    return cast(NumberElementsOutput, result)
+
+
+@mcp.tool()
+def click_text(query: str, approval_token: str | None = None) -> ClickTextOutput:
+    """Click the first visible element whose text matches ``query``.
+
+    Locates text semantically (OCR / accessibility label) and clicks its
+    center. No reference image required.
+    """
+    engine = _get_vision_engine()
+    matches = engine.find_element_by_text(query, limit=1)
+    if not matches:
+        return {"clicked": False, "x": 0.0, "y": 0.0, "text": query}
+    element = matches[0].element
+    parameters = {
+        "element_id": element.id,
+        "observation_id": matches[0].observation.id,
+        "screen_fingerprint": matches[0].observation.fingerprint,
+        "bounds": element.bounds.as_dict(),
+        "center": {"x": element.center.x, "y": element.center.y},
+        "element_type": element.type,
+        "label": element.label,
+        "source": element.source,
+        "button": "left",
+        "clicks": 1,
+        "text": query,
+    }
+    _execute_action(
+        "click_text",
+        ActionRisk.MEDIUM,
+        parameters,
+        approval_token,
+        lambda: _click_text_element(matches[0]),
+    )
+    return {"clicked": True, "x": element.center.x, "y": element.center.y, "text": query}
+
+
+def _click_text_element(match: object) -> None:
+    from macro_recorder.vision import ElementMatch
+
+    typed_match = cast(ElementMatch, match)
+    engine = _get_vision_engine()
+    fresh = engine.resolve_click(typed_match.element.id)
+    element = fresh.element
+    if (
+        fresh.observation.fingerprint != typed_match.observation.fingerprint
+        or element.bounds != typed_match.element.bounds
+        or element.label != typed_match.element.label
+        or element.type != typed_match.element.type
+        or element.source != typed_match.element.source
+    ):
+        raise StaleElementError("element changed between approval and execution")
+    _computer_controller().click(element.center.x, element.center.y, "left")
+
+
+class AppOutput(TypedDict):
+    pid: str
+    name: str
+    executable: str
+
+
+class WindowOutput(TypedDict):
+    title: str
+    owner: str
+    pid: int
+    bounds: dict[str, float]
+
+
+class AppsOutput(TypedDict):
+    apps: list[AppOutput]
+
+
+class WindowsOutput(TypedDict):
+    windows: list[WindowOutput]
+
+
+class LaunchAppOutput(TypedDict):
+    launched: bool
+    name: str
+
+
+class FocusWindowOutput(TypedDict):
+    focused: bool
+    target: str
+
+
+@mcp.tool()
+def list_apps() -> AppsOutput:
+    """List running applications."""
+    apps = osapi.list_apps()
+    return {"apps": [cast(AppOutput, a) for a in apps]}
+
+
+@mcp.tool()
+def list_windows() -> WindowsOutput:
+    """List visible windows with title, owner, pid, and bounds."""
+    windows = osapi.list_windows()
+    return {"windows": [cast(WindowOutput, w) for w in windows]}
+
+
+@mcp.tool()
+def launch_app(name: str) -> LaunchAppOutput:
+    """Launch or bring forward an application by name."""
+    ok = osapi.launch_app(name)
+    return {"launched": bool(ok), "name": name}
+
+
+@mcp.tool()
+def focus_window(target: str) -> FocusWindowOutput:
+    """Bring a window to the front by pid (numeric) or by matching title."""
+    try:
+        pid = int(target)
+    except ValueError:
+        pid = None
+    ok = False
+    if pid is not None:
+        try:
+            ok = osapi.focus_window(pid)
+        except Exception:
+            ok = False
+    if not ok:
+        # Fallback: match by title.
+        for w in osapi.list_windows():
+            if target.lower() in str(w.get("title", "")).lower():
+                try:
+                    ok = osapi.focus_window(int(w.get("pid", 0)))
+                except Exception:
+                    ok = False
+                break
+    return {"focused": bool(ok), "target": target}
+
+
 def main() -> None:
     """Run the MCP server over stdio."""
     parser = argparse.ArgumentParser(

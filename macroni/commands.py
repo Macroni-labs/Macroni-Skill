@@ -45,9 +45,10 @@ MUTATING = {
     "press",
     "hotkey",
     "click_element",
+    "click_text",
     "open",
 }
-STRING_VERBS = {"type", "say", "done"}
+STRING_VERBS = {"type", "say", "done", "open", "wait_until", "click_text"}
 RECT_VERBS = {"drag", "scroll"}
 
 
@@ -150,6 +151,8 @@ def parse_line(line: str, *, index: int = 0):
         text = _unquote(rest)
         if verb == "type" and not text:
             return bad("type needs text")
+        if verb == "open" and not text:
+            return bad('open needs an app name: open "Safari"')
         return Command(verb, {"text": text}, raw, index)
 
     if verb == "wait":
@@ -220,11 +223,29 @@ def parse_line(line: str, *, index: int = 0):
             return bad('click_element needs quoted element id: click_element "#3"')
         return Command("click_element", {"element_id": text}, raw, index)
 
+    if verb == "click_text":
+        text = _label(rest)
+        if not text:
+            return bad('click_text needs quoted text: click_text "Submit"')
+        return Command("click_text", {"text": text}, raw, index)
+
     if verb == "open":
         text = _label(rest)
         if not text:
             return bad('open needs an app name: open "Safari"')
         return Command("open", {"text": text}, raw, index)
+
+    if verb == "list_apps":
+        return Command("list_apps", {}, raw, index)
+
+    if verb == "list_windows":
+        return Command("list_windows", {}, raw, index)
+
+    if verb == "focus_window":
+        text = _label(rest)
+        if not text:
+            return bad('focus_window needs a pid or name: focus_window "1234"')
+        return Command("focus_window", {"target": text}, raw, index)
 
     return None
 

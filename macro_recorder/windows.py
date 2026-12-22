@@ -148,3 +148,139 @@ def key_event(data, down):
     else:
         key = getattr(keyboard.Key, data["name"])
     (_keys.press if down else _keys.release)(key)
+
+
+def list_apps() -> list[dict[str, str]]:
+    """List running applications (pid, name, executable path)."""
+    apps: list[dict[str, str]] = []
+    try:
+        import psutil  # type: ignore[import]
+
+        for proc in psutil.process_iter(["pid", "name", "exe"]):
+            try:
+                info = proc.info
+                apps.append(
+                    {
+                        "pid": str(info.get("pid", 0)),
+                        "name": str(info.get("name") or ""),
+                        "executable": str(info.get("exe") or ""),
+                    }
+                )
+            except Exception:
+                continue
+    except ImportError:
+        pass
+    return apps
+
+
+def launch_app(name: str) -> bool:
+    """Launch an application by name using ShellExecute."""
+    try:
+        ctypes.windll.shell32.ShellExecuteW(None, "open", name, None, None, 1)
+        return True
+    except Exception:
+        return False
+
+
+def front_window() -> dict[str, object] | None:
+    """Return info about the frontmost window (title, bounds, owner, pid)."""
+    try:
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        length = _user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(length + 1)
+        _user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value or ""
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        rect = wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        exe_name = ""
+        try:
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if handle:
+                try:
+                    path_buf = ctypes.create_unicode_buffer(260)
+                    size = wintypes.DWORD(260)
+                    ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                        handle, 0, path_buf, ctypes.byref(size)
+                    )
+                    if ok:
+                        exe_name = ntpath.basename(path_buf.value)
+                finally:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+        return {
+            "title": title,
+            "owner": exe_name,
+            "pid": int(pid.value or 0),
+            "bounds": {
+                "x": float(rect.left),
+                "y": float(rect.top),
+                "width": float(rect.right - rect.left),
+                "height": float(rect.bottom - rect.top),
+            },
+        }
+    except Exception:
+        return None
+
+
+def list_windows() -> list[dict[str, object]]:
+    """List all visible windows with title, owner, pid, and bounds."""
+    windows: list[dict[str, object]] = []
+
+    def callback(hwnd, lparam):
+        if _user32.IsWindowVisible(hwnd):
+            length = _user32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(length + 1)
+            _user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value or ""
+            pid = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            rect = wintypes.RECT()
+            _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            windows.append(
+                {
+                    "title": title,
+                    "owner": "",
+                    "pid": int(pid.value or 0),
+                    "bounds": {
+                        "x": float(rect.left),
+                        "y": float(rect.top),
+                        "width": float(rect.right - rect.left),
+                        "height": float(rect.bottom - rect.top),
+                    },
+                }
+            )
+        return True
+
+    try:
+        _user32.EnumWindows(ctypes.WNDENUMPROC(callback), 0)
+    except Exception:
+        pass
+    return windows
+
+
+def focus_window(pid: int) -> bool:
+    """Bring the window owned by pid to the front."""
+    try:
+        target_pid = wintypes.DWORD(int(pid))
+
+        def callback(hwnd, lparam):
+            found = ctypes.cast(lparam, ctypes.POINTER(wintypes.DWORD)).contents
+            window_pid = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+            if window_pid.value == found.value:
+                _user32.SetForegroundWindow(hwnd)
+                return False
+            return True
+
+        found_pid = ctypes.byref(target_pid)
+        _user32.EnumWindows(
+            ctypes.WNDENUMPROC(callback), ctypes.cast(found_pid, ctypes.c_long).value
+        )
+        return True
+    except Exception:
+        return False
