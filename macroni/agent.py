@@ -18,6 +18,16 @@ import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from macro_recorder import ComputerController, get_primary_screen_size, osapi
+from macro_recorder.vision import (
+    MacOSAccessibilityProvider,
+    OpenCVUIDetector,
+    TesseractOCRProvider,
+    UnsupportedAccessibilityProvider,
+    VisionEngine,
+    WindowsAccessibilityProvider,
+)
+
 from . import commands  # noqa: F401  (ensures the grammar module is imported)
 from .act.executor import Executor
 from .brain.loop import Brain, BrainConfig, RunResult
@@ -27,15 +37,6 @@ from .config import Config, load_config
 from .providers import create as create_provider
 from .providers.base import Provider
 from .safety.gate import SafetyGate, Verdict, terminal_confirm
-from macro_recorder import ComputerController, osapi, get_primary_screen_size
-from macro_recorder.vision import (
-    MacOSAccessibilityProvider,
-    OpenCVUIDetector,
-    TesseractOCRProvider,
-    UnsupportedAccessibilityProvider,
-    VisionEngine,
-    WindowsAccessibilityProvider,
-)
 
 
 @dataclass
