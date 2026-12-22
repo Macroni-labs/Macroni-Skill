@@ -1465,7 +1465,9 @@ def find_element_by_text(query: str, limit: int = 20) -> dict[str, list[ElementM
 
 
 @mcp.tool()
-def find_elements_by_type(element_type: str, limit: int = 20) -> dict[str, list[ElementMatchOutput]]:
+def find_elements_by_type(
+    element_type: str, limit: int = 20
+) -> dict[str, list[ElementMatchOutput]]:
     """Find all visible elements of a given type (button, text_field, …)."""
     engine = _get_vision_engine()
     matches = engine.find_elements_by_type(element_type, limit=limit)
