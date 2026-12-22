@@ -35,6 +35,15 @@ objects. All coordinates are logical points on the primary display.
 | Vision | `inspect_element` | Inspect the latest in-memory element by observation-local ID. |
 | Vision | `get_screen_changes`, `compare_screens` | Compare synthetic or successive screenshots. |
 | Vision | `click_element` | Re-observe and require parameter-bound approval before clicking. |
+| Vision | `find_element_by_text` | Find UI elements by visible text/label (OCR + accessibility), no reference image needed. |
+| Vision | `find_elements_by_type` | Find all visible elements of a given type (button, text_field, …). |
+| Vision | `number_elements` | Number the latest observation's elements left-to-right, top-to-bottom for agent reference by number. |
+| Vision | `click_text` | Click the first element whose text matches, located semantically. |
+| Window | `get_active_window` | Returns the active application/window label where the backend provides it. |
+| Window | `list_apps` | List running applications (name, pid, executable). |
+| Window | `list_windows` | List visible windows (title, owner, pid, bounds). |
+| Window | `launch_app` | Launch or bring forward an application by name. |
+| Window | `focus_window` | Bring a window to the front by pid or matching title. |
 | Task | `create_task`, `plan_task` | Create and validate process-bound structured tasks. |
 | Task | `execute_task`, `get_task_status` | Execute and inspect task lifecycle state. |
 | Task | `pause_task`, `resume_task`, `cancel_task` | Cooperatively control task lifecycle. |
@@ -47,10 +56,9 @@ objects. All coordinates are logical points on the primary display.
 | Workflow | `get_workflow_history`, `get_workflow_memory` | Recent runs; outcome counts, last success and recent failures. |
 | Workflow | `clear_workflow_history` | Requires `confirm=true`; deletes finished runs only. |
 
-Window enumeration/focusing and application enumeration/launching are not implemented
-and are not registered. Workflow tools are documented in [workflows.md](workflows.md);
-workflow "memory" is a bounded record of earlier runs, not learning. Vision/OCR tools are
-implemented only through the providers and limitations described in this reference.
+Window enumeration/focusing, application enumeration/launching, and semantic vision
+(OCR + accessibility element finding) are implemented on macOS, Windows, and Linux
+(where the required system tools are available).
 
 ## Approval flow
 
