@@ -27,7 +27,7 @@ def create(spec: str, config) -> Provider:
     """Build a provider from a ``vendor:model`` spec.
 
     ``vendor`` is one of ``openai``, ``anthropic``, ``gemini``, ``ollama``,
-    ``openai-compatible`` or ``fake``. Returns a :class:`Provider`.
+    ``openai-compatible``, ``openrouter`` or ``fake``. Returns a :class:`Provider`.
     """
     vendor, sep, model = spec.partition(":")
     vendor = vendor.strip().lower()
@@ -50,6 +50,7 @@ def _load(vendor: str) -> None:
         "gemini": "macroni.providers.gemini",
         "ollama": "macroni.providers.ollama",
         "openai-compatible": "macroni.providers.openai_compatible",
+        "openrouter": "macroni.providers.openai_compatible",
         "fake": "macroni.providers.fake",
     }
     dotted = mapping.get(vendor)
@@ -64,6 +65,7 @@ for _v, _d in {
     "gemini": "macroni.providers.gemini",
     "ollama": "macroni.providers.ollama",
     "openai-compatible": "macroni.providers.openai_compatible",
+    "openrouter": "macroni.providers.openai_compatible",
     "fake": "macroni.providers.fake",
 }.items():
     _PROVIDERS[_v] = _d
