@@ -210,10 +210,6 @@ class Brain:
             self._report(p, res)
             if not res.ok:
                 self._feedback.append(f"{p.raw}: {res.error}")
-            # Stop the turn if a mutating command was denied or errored hard.
-            if not res.ok and ("denied" in (res.error or "") or "error" in (res.error or "")):
-                stopped = True
-                break
 
         return n_cmds, stopped, done
 
@@ -256,3 +252,4 @@ class Brain:
             '  done "summary"     - mark the task complete\n'
             "Coordinates are logical screen points. When finished, write done."
         )
+
