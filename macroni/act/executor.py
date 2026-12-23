@@ -72,6 +72,11 @@ class Executor:
         self._max_retries = max(0, int(max_retries))
         self._retry_backoff = max(0.0, float(retry_backoff_seconds))
 
+    @property
+    def max_retries(self) -> int:
+        """Maximum number of retries after the initial attempt."""
+        return self._max_retries
+
     # ------------------------------------------------------------------ public API
     async def execute(self, cmd: Command, frame_image: Image.Image | None = None) -> ExecResult:
         """Run one command. Returns an ExecResult; never raises."""
