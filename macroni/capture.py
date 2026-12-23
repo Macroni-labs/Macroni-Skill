@@ -101,9 +101,10 @@ class Capturer:
                 self.last_error = type(exc).__name__
                 self.stats["errors"] += 1
             next_t += period
-            delay = next_t - time.monotonic()
-            if delay > 0:
-                self._stop.wait(delay)
+            now = time.monotonic()
+            if next_t <= now:
+                next_t = now + period
+            self._stop.wait(next_t - now)
 
     def _grab_once(self) -> None:
         img = self._backend.screenshot()
@@ -157,3 +158,4 @@ class Capturer:
             scale = 1280 / edge
             img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))))
         return img
+
