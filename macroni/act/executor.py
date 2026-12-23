@@ -77,32 +77,35 @@ class Executor:
         """Run one command. Returns an ExecResult; never raises."""
         t0 = time.monotonic()
         last_error: str | None = None
+        approved_verdict: Verdict | None = None
         for attempt in range(self._max_retries + 1):
             try:
                 async with self._lock:
-                    verdict = await self._safety.check(cmd)
-                    if verdict.action == "deny":
-                        return ExecResult(
-                            ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0
-                        )
-                    if verdict.action == "confirm":
-                        # In non-live mode, confirmations are allowed through (dry-run).
-                        if not self._live:
-                            verdict = Verdict("allow", verdict.reason + " (dry-run)", verdict.risk)
-                        elif self._confirm is not None:
-                            try:
-                                confirmation = self._confirm(cmd, verdict)
-                                ok = await confirmation if isawaitable(confirmation) else confirmation
-                            except Exception:
-                                ok = False
-                            if not ok:
-                                return ExecResult(
-                                    ok=False,
-                                    events=[],
-                                    error=f"denied: {verdict.reason} (not confirmed)",
-                                    posted_t=t0,
-                                )
-                            verdict = Verdict("allow", verdict.reason + " (confirmed)", verdict.risk)
+                    if approved_verdict is None:
+                        verdict = await self._safety.check(cmd)
+                        if verdict.action == "deny":
+                            return ExecResult(
+                                ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0
+                            )
+                        if verdict.action == "confirm":
+                            if not self._live:
+                                verdict = Verdict("allow", verdict.reason + " (dry-run)", verdict.risk)
+                            elif self._confirm is not None:
+                                try:
+                                    confirmation = self._confirm(cmd, verdict)
+                                    ok = await confirmation if isawaitable(confirmation) else confirmation
+                                except Exception:
+                                    ok = False
+                                if not ok:
+                                    return ExecResult(
+                                        ok=False,
+                                        events=[],
+                                        error=f"denied: {verdict.reason} (not confirmed)",
+                                        posted_t=t0,
+                                    )
+                                verdict = Verdict("allow", verdict.reason + " (confirmed)", verdict.risk)
+                        approved_verdict = verdict
+                    verdict = approved_verdict
                     result = await self._perform(cmd, verdict)
                     result.posted_t = t0
                     if result.ok or attempt == self._max_retries:
@@ -302,3 +305,4 @@ class Executor:
         else:
             return ExecResult(ok=False, events=[], error=f"unknown command: {verb}")
         return ExecResult(ok=True, events=events)
+
