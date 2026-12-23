@@ -27,6 +27,25 @@ DENY_TEXT = re.compile(
     r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
+# Floor: element names that always require confirmation, whatever the score.
+RISKY_ELEMENT_WORDS = {
+    "delete",
+    "remove",
+    "erase",
+    "send",
+    "submit",
+    "pay",
+    "purchase",
+    "buy",
+    "credential",
+    "password",
+    "login",
+    "sign out",
+    "log out",
+    "format",
+    "reset",
+    "erase",
+}
 CONFIRM_KEYWORDS = {
     "delete",
     "remove",
@@ -103,6 +122,17 @@ class SafetyGate:
         score = self.keyword_score(cmd)
         if score >= self.threshold:
             return Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score)
+        # Floor: an element whose own name says delete/send/pay/etc. always asks,
+        # whatever the score (the decider's score varies call to call).
+        target = cmd.args.get("element", "") or cmd.args.get("label", "") or ""
+        target_lower = str(target).lower()
+        for word in RISKY_ELEMENT_WORDS:
+            if word in target_lower:
+                return Verdict(
+                    "confirm",
+                    f"target is {target!r}",
+                    score,
+                )
         return Verdict("allow", "", score)
 
     async def check(self, cmd: Command) -> Verdict:

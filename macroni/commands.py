@@ -229,12 +229,6 @@ def parse_line(line: str, *, index: int = 0):
             return bad('click_text needs quoted text: click_text "Submit"')
         return Command("click_text", {"text": text}, raw, index)
 
-    if verb == "open":
-        text = _label(rest)
-        if not text:
-            return bad('open needs an app name: open "Safari"')
-        return Command("open", {"text": text}, raw, index)
-
     if verb == "list_apps":
         return Command("list_apps", {}, raw, index)
 

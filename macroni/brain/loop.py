@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from ..act.executor import ExecResult, Executor
 from ..capture import Capturer, Frame
-from ..commands import Command, parse_all
+from ..commands import Command, MUTATING, Rejected, parse_all
 from ..config import Config  # noqa: F401  (kept for API compatibility)
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate
@@ -153,28 +153,68 @@ class Brain:
         return n_cmds, stopped, done
 
     async def _process_chunk(self, line: str, n_cmds: int, turn: int) -> tuple[int, bool, bool]:
-        """Parse and execute one line's worth of commands."""
+        """Parse and execute one line's worth of commands.
+
+        Non-mutating commands (say, wait, wait_until, list_apps, list_windows)
+        run concurrently. Mutating commands run sequentially to preserve order.
+        """
         stopped = False
         done = False
+        parsed: list[Command | Rejected] = []
         for p in parse_all(line + "\n"):
             n_cmds += 1
             self._print(f"cmd {turn}.{n_cmds}  {p.raw if isinstance(p, Command) else p}")
             if isinstance(p, Command):
-                if p.verb == "done":
-                    self._done_summary = p.args.get("text", "done")
-                    self._print(f"  done: {self._done_summary}")
-                    return n_cmds, stopped, True
-                if p.verb == "say":
-                    text = p.args.get("text", "")
-                    self._said.append(text)
-                    self._print(f'  say: "{text}"')
+                parsed.append(p)
+            else:
+                self._feedback.append(f"rejected {p.raw}: {p.reason}")
+
+        if not parsed:
+            return n_cmds, stopped, done
+
+        # Separate mutating (sequential) from independent (parallel) commands.
+        mutating: list[Command] = []
+        independent: list[Command] = []
+        for p in parsed:
+            if p.verb == "done":
+                self._done_summary = p.args.get("text", "done")
+                self._print(f"  done: {self._done_summary}")
+                return n_cmds, stopped, True
+            if p.verb == "say":
+                text = p.args.get("text", "")
+                self._said.append(text)
+                self._print(f'  say: "{text}"')
+                continue
+            if p.verb in MUTATING:
+                mutating.append(p)
+            else:
+                independent.append(p)
+
+        # Run independent commands concurrently.
+        if independent:
+            results = await asyncio.gather(
+                *[self.executor.execute(p, frame_image=None) for p in independent],
+                return_exceptions=True,
+            )
+            for p, res in zip(independent, results):
+                if isinstance(res, Exception):
+                    self._feedback.append(f"{p.raw}: error: {res}")
                     continue
-                res = await self.executor.execute(p, frame_image=None)
                 self._report(p, res)
                 if not res.ok:
                     self._feedback.append(f"{p.raw}: {res.error}")
-            else:
-                self._feedback.append(f"rejected {p.raw}: {p.reason}")
+
+        # Run mutating commands sequentially.
+        for p in mutating:
+            res = await self.executor.execute(p, frame_image=None)
+            self._report(p, res)
+            if not res.ok:
+                self._feedback.append(f"{p.raw}: {res.error}")
+            # Stop the turn if a mutating command was denied or errored hard.
+            if not res.ok and ("denied" in (res.error or "") or "error" in (res.error or "")):
+                stopped = True
+                break
+
         return n_cmds, stopped, done
 
     def _report(self, cmd: Command, res: ExecResult) -> None:
