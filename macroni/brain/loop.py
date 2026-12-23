@@ -252,4 +252,3 @@ class Brain:
             '  done "summary"     - mark the task complete\n'
             "Coordinates are logical screen points. When finished, write done."
         )
-

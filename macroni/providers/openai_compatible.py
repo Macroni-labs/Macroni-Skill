@@ -112,4 +112,3 @@ def _b64(data: bytes) -> str:
 
 def create(model: str, config, vendor: str = "openai-compatible") -> Provider:
     return OpenAICompatibleProvider(model, config, vendor)
-

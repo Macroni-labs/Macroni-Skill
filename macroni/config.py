@@ -153,4 +153,3 @@ def split_spec(spec: str) -> tuple[str, str]:
     if not sep:
         return vendor.strip().lower(), ""
     return vendor.strip().lower(), rest.strip()
-

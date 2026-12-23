@@ -226,4 +226,3 @@ class Agent:
             "max_retries": self.executor.max_retries,
             "capture": capturer_stats,
         }
-

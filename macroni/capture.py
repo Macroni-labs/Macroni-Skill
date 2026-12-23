@@ -158,4 +158,3 @@ class Capturer:
             scale = 1280 / edge
             img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))))
         return img
-

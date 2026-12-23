@@ -310,4 +310,3 @@ class Executor:
         else:
             return ExecResult(ok=False, events=[], error=f"unknown command: {verb}")
         return ExecResult(ok=True, events=events)
-
