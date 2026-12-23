@@ -261,7 +261,8 @@ def list_windows() -> list[dict[str, object]]:
 
     try:
         _user32.EnumWindows(  # type: ignore[union-attr, attr-defined]
-            ctypes.WNDENUMPROC(callback), 0  # type: ignore[attr-defined]
+            ctypes.WNDENUMPROC(callback),
+            0,  # type: ignore[attr-defined]
         )
     except Exception:  # noqa: S110
         pass
