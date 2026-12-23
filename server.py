@@ -1507,6 +1507,8 @@ def click_text(query: str, approval_token: str | None = None) -> ClickTextOutput
     if not matches:
         return {"clicked": False, "x": 0.0, "y": 0.0, "text": query}
     element = matches[0].element
+    if "click" not in element.capabilities:
+        return {"clicked": False, "x": 0.0, "y": 0.0, "text": query}
     parameters = {
         "element_id": element.id,
         "observation_id": matches[0].observation.id,
@@ -1543,6 +1545,7 @@ def _click_text_element(match: object) -> None:
         or element.label != typed_match.element.label
         or element.type != typed_match.element.type
         or element.source != typed_match.element.source
+        or "click" not in element.capabilities
     ):
         raise StaleElementError("element changed between approval and execution")
     _computer_controller().click(element.center.x, element.center.y, "left")
@@ -1643,3 +1646,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
