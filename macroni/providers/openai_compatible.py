@@ -23,13 +23,11 @@ class OpenAICompatibleProvider(Provider):
     supports_images = True
     supports_audio_in = False
 
-    def __init__(self, model: str, config) -> None:
+    def __init__(self, model: str, config, vendor: str = "openai-compatible") -> None:
         self.model = model
         self._config = config
-        # The vendor is "openai-compatible"; the actual URL is per-vendor and
-        # read from config base_urls (e.g. ollama -> http://localhost:11434/v1).
-        self._base_url = config.base_url("openai-compatible").rstrip("/")
-        self._api_key = config.api_key("openai-compatible")
+        self._base_url = config.base_url(vendor).rstrip("/")
+        self._api_key = config.api_key(vendor)
         self.timing = StreamTiming()
 
     async def stream(
@@ -112,5 +110,5 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
-def create(model: str, config) -> Provider:
-    return OpenAICompatibleProvider(model, config)
+def create(model: str, config, vendor: str = "openai-compatible") -> Provider:
+    return OpenAICompatibleProvider(model, config, vendor)

@@ -8,6 +8,7 @@ config only names the environment variable that holds each key.
 from __future__ import annotations
 
 import os
+import warnings
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,8 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
             cfg.base_urls.update({k: str(v) for k, v in value.items()})
         elif key in names:
             setattr(cfg, key, value)
+        else:
+            warnings.warn(f"unknown Macroni config key {key!r}; ignoring it", UserWarning, stacklevel=2)
 
 
 class ConfigError(ValueError):

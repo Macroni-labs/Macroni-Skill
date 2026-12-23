@@ -155,6 +155,7 @@ def cmd_interactive(args) -> int:
     )
     print("Macroni interactive agent (dry-run mode). Type a task, or 'quit' to exit.")
     agent = Agent(provider=opts.provider, config=cfg, options=opts)
+    loop = asyncio.new_event_loop()
     try:
         while True:
             try:
@@ -171,7 +172,7 @@ def cmd_interactive(args) -> int:
                 )
                 continue
             try:
-                result = asyncio.run(agent.run(text))
+                result = loop.run_until_complete(agent.run(text))
             except Exception as exc:  # pragma: no cover - defensive
                 print(f"  error: {type(exc).__name__}: {exc}")
                 continue
@@ -186,6 +187,7 @@ def cmd_interactive(args) -> int:
                     + (f": {result.summary}" if result.summary else "")
                 )
     finally:
+        loop.close()
         agent.close()
     print("Goodbye.")
     return 0

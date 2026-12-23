@@ -223,6 +223,6 @@ class Agent:
             "provider": self._provider_spec,
             "dry_run": self.cfg.dry_run,
             "max_turns": self.cfg.max_turns,
-            "max_retries": self.executor._max_retries,
+            "max_retries": self.executor.max_retries,
             "capture": capturer_stats,
         }
