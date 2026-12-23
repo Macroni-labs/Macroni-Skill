@@ -44,33 +44,37 @@ class OpenAIProvider(Provider):
         }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        content: list[dict[str, Any]] = []
-        for m in messages:
-            parts: list[dict[str, Any]] = [{"type": "text", "text": m.text}]
-            content.append({"role": m.role, "content": parts})
-        # Attach images to the last user message.
+        # Attach images to the last user message, if any.
         user_indices = [i for i, message in enumerate(messages) if message.role == "user"]
         if images and user_indices:
-            content[user_indices[-1]]["content"].extend(
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:image/jpeg;base64,{_b64(img.jpeg)}",
-                        "detail": "low",
-                    },
-                }
-                for img in images
-            )
+            last_user = user_indices[-1]
+            content: list[dict[str, Any]] = []
+            for i, m in enumerate(messages):
+                if i == last_user:
+                    parts: list[dict[str, Any]] = [{"type": "text", "text": m.text}]
+                    for img in images:
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/jpeg;base64,{_b64(img.jpeg)}",
+                                    "detail": "low",
+                                },
+                            }
+                        )
+                    content.append({"role": m.role, "content": parts})
+                else:
+                    content.append({"role": m.role, "content": m.text})
+            payload_messages = content
+        else:
+            payload_messages = [{"role": m.role, "content": m.text} for m in messages]
         payload: dict[str, Any] = {
             "model": self.model,
-            "messages": [{"role": m.role, "content": m.text} for m in messages],
+            "messages": payload_messages,
             "stream": True,
             "max_tokens": max_tokens,
             "temperature": 0,
         }
-        if images and user_indices:
-            # Rebuild with multimodal content for the last user message.
-            payload["messages"] = content
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 async with client.stream("POST", url, headers=headers, json=payload) as response:
