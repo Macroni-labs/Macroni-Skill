@@ -51,6 +51,8 @@ class AgentOptions:
     fps: float = 4.0
     max_edge: int = 1280
     jpeg_quality: int = 70
+    max_retries: int = 2
+    retry_backoff_seconds: float = 0.5
 
 
 class Agent:
@@ -136,6 +138,8 @@ class Agent:
             live=not self.cfg.dry_run,
             confirm=self._confirm,
             vision=vision,
+            max_retries=opts.max_retries,
+            retry_backoff_seconds=opts.retry_backoff_seconds,
         )
         self._brain = Brain(
             provider=self._provider,
@@ -209,3 +213,16 @@ class Agent:
         self._ensure_open()
         assert self._executor is not None
         return self._executor
+
+    @property
+    def stats(self) -> dict[str, object]:
+        """Return runtime statistics for observability."""
+        self._ensure_open()
+        capturer_stats = self._capturer.stats if self._capturer else {}
+        return {
+            "provider": self._provider_spec,
+            "dry_run": self.cfg.dry_run,
+            "max_turns": self.cfg.max_turns,
+            "max_retries": self.executor._max_retries,
+            "capture": capturer_stats,
+        }
