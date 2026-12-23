@@ -7,10 +7,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from .agent import Agent, AgentOptions
 from .config import ConfigError, load_config
 from .providers import create as create_provider
+
+# Ensure the project root (where server.py lives) is importable so the MCP
+# subcommand can launch server.main() both from a source checkout and from an
+# installed package.
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,15 +78,23 @@ def cmd_run(args) -> int:
     )
     agent = Agent(provider=opts.provider, config=cfg, options=opts)
     try:
+        import time as _time
+
+        t0 = _time.monotonic()
         result = agent.run_sync(args.text)
+        elapsed = _time.monotonic() - t0
     finally:
         agent.close()
     if result.error:
-        print(f"result: {result.status} after {result.turns} turn(s), {result.commands} command(s)")
+        print(
+            f"result: {result.status} after {result.turns} turn(s), {result.commands} command(s)"
+            f" ({elapsed:.1f}s)"
+        )
         print(f"  error: {result.error}")
     else:
         print(
             f"result: {result.status} after {result.turns} turn(s), {result.commands} command(s)"
+            f" ({elapsed:.1f}s)"
             + (f": {result.summary}" if result.summary else "")
         )
     return 0 if result.status in {"done"} else 1
