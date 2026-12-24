@@ -73,6 +73,7 @@ class Agent:
         capturer: Capturer | None = None,
     ) -> None:
         opts = options or AgentOptions()
+        self._options = opts
         if provider is not None:
             opts.provider = provider
         self.cfg = config or load_config()
@@ -138,8 +139,8 @@ class Agent:
             live=not self.cfg.dry_run,
             confirm=self._confirm,
             vision=vision,
-            max_retries=opts.max_retries,
-            retry_backoff_seconds=opts.retry_backoff_seconds,
+            max_retries=self._options.max_retries,
+            retry_backoff_seconds=self._options.retry_backoff_seconds,
         )
         self._brain = Brain(
             provider=self._provider,

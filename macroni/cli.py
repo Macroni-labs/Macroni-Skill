@@ -94,8 +94,7 @@ def cmd_run(args) -> int:
     else:
         print(
             f"result: {result.status} after {result.turns} turn(s), {result.commands} command(s)"
-            f" ({elapsed:.1f}s)"
-            + (f": {result.summary}" if result.summary else "")
+            f" ({elapsed:.1f}s)" + (f": {result.summary}" if result.summary else "")
         )
     return 0 if result.status in {"done"} else 1
 
