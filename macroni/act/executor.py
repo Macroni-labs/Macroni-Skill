@@ -94,11 +94,19 @@ class Executor:
                             )
                         if verdict.action == "confirm":
                             if not self._live:
-                                verdict = Verdict("allow", verdict.reason + " (dry-run)", verdict.risk)
+                                verdict = Verdict(
+                                    "allow",
+                                    verdict.reason + " (dry-run)",
+                                    verdict.risk,
+                                )
                             elif self._confirm is not None:
                                 try:
                                     confirmation = self._confirm(cmd, verdict)
-                                    ok = await confirmation if isawaitable(confirmation) else confirmation
+                                    ok = (
+                                        await confirmation
+                                        if isawaitable(confirmation)
+                                        else confirmation
+                                    )
                                 except Exception:
                                     ok = False
                                 if not ok:
@@ -108,7 +116,11 @@ class Executor:
                                         error=f"denied: {verdict.reason} (not confirmed)",
                                         posted_t=t0,
                                     )
-                                verdict = Verdict("allow", verdict.reason + " (confirmed)", verdict.risk)
+                                verdict = Verdict(
+                                    "allow",
+                                    verdict.reason + " (confirmed)",
+                                    verdict.risk,
+                                )
                         approved_verdict = verdict
                     verdict = approved_verdict
                     result = await self._perform(cmd, verdict)
@@ -117,12 +129,12 @@ class Executor:
                         return result
                     # Transient failure: retry with backoff.
                     last_error = result.error or "unknown error"
-                    await asyncio.sleep(self._retry_backoff * (2 ** attempt))
+                    await asyncio.sleep(self._retry_backoff * (2**attempt))
             except Exception as exc:  # pragma: no cover - defensive
                 last_error = str(exc)
                 if attempt == self._max_retries:
                     return ExecResult(ok=False, events=[], error=last_error, posted_t=t0)
-                await asyncio.sleep(self._retry_backoff * (2 ** attempt))
+                await asyncio.sleep(self._retry_backoff * (2**attempt))
         return ExecResult(ok=False, events=[], error=last_error or "unknown error", posted_t=t0)
 
     def release_all(self) -> list[str]:
@@ -227,9 +239,7 @@ class Executor:
             events.append(f"waited {ms:.0f} ms")
         elif verb == "open":
             text = str(args.get("text", ""))
-            need_approval(
-                "open", ActionRisk.MEDIUM, {"text": text}
-            )
+            need_approval("open", ActionRisk.MEDIUM, {"text": text})
             events.append(f"open requested: {text}")
             # Launch or bring forward the app through the platform backend.
             try:

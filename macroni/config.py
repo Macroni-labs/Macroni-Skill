@@ -140,7 +140,11 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
         elif key in names:
             setattr(cfg, key, value)
         else:
-            warnings.warn(f"unknown Macroni config key {key!r}; ignoring it", UserWarning, stacklevel=2)
+            warnings.warn(
+                f"unknown Macroni config key {key!r}; ignoring it",
+                UserWarning,
+                stacklevel=2,
+            )
 
 
 class ConfigError(ValueError):

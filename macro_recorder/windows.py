@@ -260,8 +260,13 @@ def list_windows() -> list[dict[str, object]]:
         return True
 
     try:
+        enum_windows_proc = ctypes.CFUNCTYPE(
+            ctypes.c_bool,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        )
         _user32.EnumWindows(  # type: ignore[union-attr, attr-defined]
-            ctypes.WNDENUMPROC(callback),
+            enum_windows_proc(callback),
             0,  # type: ignore[attr-defined]
         )
     except Exception:  # noqa: S110

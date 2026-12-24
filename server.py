@@ -1557,13 +1557,6 @@ class AppOutput(TypedDict):
     executable: str
 
 
-class WindowOutput(TypedDict):
-    title: str
-    owner: str
-    pid: int
-    bounds: dict[str, float]
-
-
 class AppsOutput(TypedDict):
     apps: list[AppOutput]
 
@@ -1621,7 +1614,9 @@ def focus_window(target: str) -> FocusWindowOutput:
         for w in osapi.list_windows():
             if target.lower() in str(w.get("title", "")).lower():
                 try:
-                    ok = osapi.focus_window(int(w.get("pid", 0)))
+                    raw_pid = w.get("pid", 0)
+                    pid_value = raw_pid if isinstance(raw_pid, (str, int, float)) else 0
+                    ok = osapi.focus_window(int(pid_value))
                 except Exception:
                     ok = False
                 break
