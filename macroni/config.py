@@ -61,6 +61,7 @@ class Config:
     # safety
     risk_threshold: float = 0.6
     confirmations: bool = True
+    preview: bool = False
 
     # storage
     runs_dir: str = "runs"
