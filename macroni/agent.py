@@ -53,6 +53,7 @@ class AgentOptions:
     jpeg_quality: int = 70
     max_retries: int = 2
     retry_backoff_seconds: float = 0.5
+    preview: bool = False
 
 
 class Agent:
@@ -151,6 +152,7 @@ class Agent:
                 max_seconds=getattr(self.cfg, "max_seconds", 120.0),
                 max_tokens=getattr(self.cfg, "max_tokens", 600),
                 dry_run=self.cfg.dry_run,
+                preview=getattr(self.cfg, "preview", False),
             ),
         )
 
