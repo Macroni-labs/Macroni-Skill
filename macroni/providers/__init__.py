@@ -39,6 +39,8 @@ def create(spec: str, config) -> Provider:
     if vendor not in _PROVIDERS:
         raise ValueError(f"unknown provider vendor {vendor!r}")
     module = __import__(_PROVIDERS[vendor], fromlist=["create"])
+    if vendor in {"openrouter", "openai-compatible"}:
+        return module.create(model, config, vendor=vendor)
     return module.create(model, config)
 
 

@@ -214,6 +214,69 @@ class VisionEngine:
             matches = [ElementMatch(match.element, match.observation, True) for match in matches]
         return tuple(matches)
 
+    def find_element_by_text(
+        self,
+        query: str,
+        limit: int = 20,
+    ) -> tuple[ElementMatch, ...]:
+        return self.find_element(query, limit=limit)
+
+    def find_elements_by_type(
+        self,
+        element_type: str,
+        limit: int = 20,
+    ) -> tuple[ElementMatch, ...]:
+        if not isinstance(element_type, str) or not element_type.strip():
+            raise ValueError("element_type must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        observation = self.observe()
+        needle = element_type.strip().casefold()
+        matches = [
+            ElementMatch(element, observation)
+            for element in sorted(
+                observation.elements,
+                key=lambda element: (element.center.y, element.center.x),
+            )
+            if needle in element.type.casefold()
+        ]
+        matches = matches[:limit]
+        if len(matches) > 1:
+            matches = [ElementMatch(match.element, match.observation, True) for match in matches]
+        return tuple(matches)
+
+    def number_elements(self) -> dict[str, object]:
+        observation = self.observe()
+        elements = sorted(
+            observation.elements,
+            key=lambda element: (element.center.y, element.center.x),
+        )
+        return {
+            "observation_id": observation.id,
+            "elements": [
+                {
+                    "number": number,
+                    "id": element.id,
+                    "type": element.type,
+                    "label": element.label,
+                    "bounds": {
+                        "x": element.bounds.x,
+                        "y": element.bounds.y,
+                        "width": element.bounds.width,
+                        "height": element.bounds.height,
+                    },
+                    "center": {
+                        "x": element.center.x,
+                        "y": element.center.y,
+                    },
+                    "confidence": element.confidence,
+                    "source": element.source,
+                    "capabilities": list(element.capabilities),
+                }
+                for number, element in enumerate(elements, start=1)
+            ],
+        }
+
     def find_button(self, label: str, limit: int = 20) -> tuple[ElementMatch, ...]:
         matches = self.find_element(label, limit=limit)
         return tuple(match for match in matches if match.element.type == "button")

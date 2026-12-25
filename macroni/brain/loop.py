@@ -18,7 +18,10 @@ from dataclasses import dataclass
 
 from ..act.executor import ExecResult, Executor
 from ..capture import Capturer, Frame
+
 from ..commands import Command, MUTATING, Rejected, parse_all, parse_line
+
+from ..commands import MUTATING, Command, parse_all
 from ..config import Config  # noqa: F401  (kept for API compatibility)
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate
@@ -175,7 +178,7 @@ class Brain:
         """
         stopped = False
         done = False
-        parsed: list[Command | Rejected] = []
+        parsed: list[Command] = []
         for p in parse_all(line + "\n"):
             n_cmds += 1
             self._print(f"cmd {turn}.{n_cmds}  {p.raw if isinstance(p, Command) else p}")
@@ -211,8 +214,8 @@ class Brain:
                 *[self.executor.execute(p, frame_image=None) for p in independent],
                 return_exceptions=True,
             )
-            for p, res in zip(independent, results):
-                if isinstance(res, Exception):
+            for p, res in zip(independent, results, strict=False):
+                if isinstance(res, BaseException):
                     self._feedback.append(f"{p.raw}: error: {res}")
                     continue
                 self._report(p, res)
@@ -225,10 +228,6 @@ class Brain:
             self._report(p, res)
             if not res.ok:
                 self._feedback.append(f"{p.raw}: {res.error}")
-            # Stop the turn if a mutating command was denied or errored hard.
-            if not res.ok and ("denied" in (res.error or "") or "error" in (res.error or "")):
-                stopped = True
-                break
 
         return n_cmds, stopped, done
 

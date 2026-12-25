@@ -72,49 +72,69 @@ class Executor:
         self._max_retries = max(0, int(max_retries))
         self._retry_backoff = max(0.0, float(retry_backoff_seconds))
 
+    @property
+    def max_retries(self) -> int:
+        """Maximum number of retries after the initial attempt."""
+        return self._max_retries
+
     # ------------------------------------------------------------------ public API
     async def execute(self, cmd: Command, frame_image: Image.Image | None = None) -> ExecResult:
         """Run one command. Returns an ExecResult; never raises."""
         t0 = time.monotonic()
         last_error: str | None = None
+        approved_verdict: Verdict | None = None
         for attempt in range(self._max_retries + 1):
             try:
                 async with self._lock:
-                    verdict = await self._safety.check(cmd)
-                    if verdict.action == "deny":
-                        return ExecResult(
-                            ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0
-                        )
-                    if verdict.action == "confirm":
-                        # In non-live mode, confirmations are allowed through (dry-run).
-                        if not self._live:
-                            verdict = Verdict("allow", verdict.reason + " (dry-run)", verdict.risk)
-                        elif self._confirm is not None:
-                            try:
-                                confirmation = self._confirm(cmd, verdict)
-                                ok = await confirmation if isawaitable(confirmation) else confirmation
-                            except Exception:
-                                ok = False
-                            if not ok:
-                                return ExecResult(
-                                    ok=False,
-                                    events=[],
-                                    error=f"denied: {verdict.reason} (not confirmed)",
-                                    posted_t=t0,
+                    if approved_verdict is None:
+                        verdict = await self._safety.check(cmd)
+                        if verdict.action == "deny":
+                            return ExecResult(
+                                ok=False, events=[], error=f"denied: {verdict.reason}", posted_t=t0
+                            )
+                        if verdict.action == "confirm":
+                            if not self._live:
+                                verdict = Verdict(
+                                    "allow",
+                                    verdict.reason + " (dry-run)",
+                                    verdict.risk,
                                 )
-                            verdict = Verdict("allow", verdict.reason + " (confirmed)", verdict.risk)
+                            elif self._confirm is not None:
+                                try:
+                                    confirmation = self._confirm(cmd, verdict)
+                                    ok = (
+                                        await confirmation
+                                        if isawaitable(confirmation)
+                                        else confirmation
+                                    )
+                                except Exception:
+                                    ok = False
+                                if not ok:
+                                    return ExecResult(
+                                        ok=False,
+                                        events=[],
+                                        error=f"denied: {verdict.reason} (not confirmed)",
+                                        posted_t=t0,
+                                    )
+                                verdict = Verdict(
+                                    "allow",
+                                    verdict.reason + " (confirmed)",
+                                    verdict.risk,
+                                )
+                        approved_verdict = verdict
+                    verdict = approved_verdict
                     result = await self._perform(cmd, verdict)
                     result.posted_t = t0
                     if result.ok or attempt == self._max_retries:
                         return result
                     # Transient failure: retry with backoff.
                     last_error = result.error or "unknown error"
-                    await asyncio.sleep(self._retry_backoff * (2 ** attempt))
+                    await asyncio.sleep(self._retry_backoff * (2**attempt))
             except Exception as exc:  # pragma: no cover - defensive
                 last_error = str(exc)
                 if attempt == self._max_retries:
                     return ExecResult(ok=False, events=[], error=last_error, posted_t=t0)
-                await asyncio.sleep(self._retry_backoff * (2 ** attempt))
+                await asyncio.sleep(self._retry_backoff * (2**attempt))
         return ExecResult(ok=False, events=[], error=last_error or "unknown error", posted_t=t0)
 
     def release_all(self) -> list[str]:
@@ -219,9 +239,7 @@ class Executor:
             events.append(f"waited {ms:.0f} ms")
         elif verb == "open":
             text = str(args.get("text", ""))
-            need_approval(
-                "open", ActionRisk.MEDIUM, {"text": text}
-            )
+            need_approval("open", ActionRisk.MEDIUM, {"text": text})
             events.append(f"open requested: {text}")
             # Launch or bring forward the app through the platform backend.
             try:

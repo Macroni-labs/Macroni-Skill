@@ -1507,6 +1507,8 @@ def click_text(query: str, approval_token: str | None = None) -> ClickTextOutput
     if not matches:
         return {"clicked": False, "x": 0.0, "y": 0.0, "text": query}
     element = matches[0].element
+    if "click" not in element.capabilities:
+        return {"clicked": False, "x": 0.0, "y": 0.0, "text": query}
     parameters = {
         "element_id": element.id,
         "observation_id": matches[0].observation.id,
@@ -1543,6 +1545,7 @@ def _click_text_element(match: object) -> None:
         or element.label != typed_match.element.label
         or element.type != typed_match.element.type
         or element.source != typed_match.element.source
+        or "click" not in element.capabilities
     ):
         raise StaleElementError("element changed between approval and execution")
     _computer_controller().click(element.center.x, element.center.y, "left")
@@ -1552,13 +1555,6 @@ class AppOutput(TypedDict):
     pid: str
     name: str
     executable: str
-
-
-class WindowOutput(TypedDict):
-    title: str
-    owner: str
-    pid: int
-    bounds: dict[str, float]
 
 
 class AppsOutput(TypedDict):
@@ -1618,7 +1614,9 @@ def focus_window(target: str) -> FocusWindowOutput:
         for w in osapi.list_windows():
             if target.lower() in str(w.get("title", "")).lower():
                 try:
-                    ok = osapi.focus_window(int(w.get("pid", 0)))
+                    raw_pid = w.get("pid", 0)
+                    pid_value = raw_pid if isinstance(raw_pid, (str, int, float)) else 0
+                    ok = osapi.focus_window(int(pid_value))
                 except Exception:
                     ok = False
                 break

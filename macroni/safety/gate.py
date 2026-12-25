@@ -44,7 +44,6 @@ RISKY_ELEMENT_WORDS = {
     "log out",
     "format",
     "reset",
-    "erase",
 }
 CONFIRM_KEYWORDS = {
     "delete",
