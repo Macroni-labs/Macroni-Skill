@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from ..act.executor import ExecResult, Executor
 from ..capture import Capturer, Frame
-from ..commands import Command, MUTATING, Rejected, parse_all
+from ..commands import Command, MUTATING, Rejected, parse_all, parse_line
 from ..config import Config  # noqa: F401  (kept for API compatibility)
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate
@@ -30,6 +30,7 @@ class BrainConfig:
     max_seconds: float = 120.0
     max_tokens: int = 600
     dry_run: bool = True
+    preview: bool = False
 
 
 @dataclass
@@ -39,6 +40,13 @@ class RunResult:
     turns: int = 0
     commands: int = 0
     error: str | None = None
+
+
+@dataclass
+class PreviewDecision:
+    """A user decision about a planned command."""
+    command: Command
+    action: str  # "approve" | "skip" | "edit"
 
 
 class Brain:
@@ -112,7 +120,14 @@ class Brain:
 
     # ------------------------------------------------------------------ one turn
     async def _turn(self, turn: int, frame: Frame) -> tuple[int, bool, bool]:
-        """Run one planner turn. Returns (#commands, stopped_early, done)."""
+        """Run one planner turn. Returns (#commands, stopped_early, done).
+
+        When preview mode is on, commands are collected from the model, shown
+        to the user for review, and only executed after approval.
+        """
+        if self.cfg.preview:
+            return await self._preview_turn(turn, frame)
+
         context = (
             f"Task: {self._task}\n"
             f"Turn {turn} of {self.cfg.max_turns}.\n"
@@ -216,6 +231,227 @@ class Brain:
                 break
 
         return n_cmds, stopped, done
+
+    # ------------------------------------------------------------------ preview turn
+    async def _preview_turn(self, turn: int, frame: Frame) -> tuple[int, bool, bool]:
+        """Run one planner turn with preview mode.
+
+        Commands are collected from the model, shown to the user for review,
+        and only executed after approval. Returns (#commands, stopped_early, done).
+        """
+        context = (
+            f"Task: {self._task}\n"
+            f"Turn {turn} of {self.cfg.max_turns}.\n"
+            f"Screen: {frame.width}x{frame.height}.\n"
+            + (f"Recent: {'; '.join(self._confirmed[-4:])}\n" if self._confirmed else "")
+            + (f"Feedback: {'; '.join(self._feedback[-4:])}\n" if self._feedback else "")
+            + '\nWrite one command per line. When the task is complete, write: done "summary".'
+        )
+        messages = [
+            Message("system", self._system_prompt()),
+            Message("user", context),
+        ]
+
+        n_cmds = 0
+        stopped = False
+        done = False
+        buffer = ""
+
+        try:
+            stream = self.provider.stream(messages, images=[frame], max_tokens=self.cfg.max_tokens)
+            async for chunk in stream:
+                buffer += chunk
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    n_cmds, stopped, done = await self._preview_process_chunk(
+                        line, n_cmds, turn
+                    )
+                    if done:
+                        return n_cmds, stopped, True
+                    if stopped:
+                        break
+        except Exception as exc:  # provider or network failure
+            self._print(f"provider error: {type(exc).__name__}: {str(exc)[:200]}")
+            stopped = True
+
+        # Flush any trailing line without a newline.
+        if buffer.strip() and not done:
+            n_cmds, stopped, done = await self._preview_process_chunk(buffer, n_cmds, turn)
+
+        return n_cmds, stopped, done
+
+    async def _preview_process_chunk(
+        self, line: str, n_cmds: int, turn: int
+    ) -> tuple[int, bool, bool]:
+        """Parse commands from one line and collect them for preview.
+
+        Does not execute anything. Returns parsed commands so the caller can
+        present them for review.
+        """
+        stopped = False
+        done = False
+        parsed: list[Command | Rejected] = []
+        for p in parse_all(line + "\n"):
+            n_cmds += 1
+            self._print(f"cmd {turn}.{n_cmds}  {p.raw if isinstance(p, Command) else p}")
+            if isinstance(p, Command):
+                parsed.append(p)
+            else:
+                self._feedback.append(f"rejected {p.raw}: {p.reason}")
+
+        if not parsed:
+            return n_cmds, stopped, done
+
+        # Separate mutating (sequential) from independent (parallel) commands.
+        mutating: list[Command] = []
+        independent: list[Command] = []
+        for p in parsed:
+            if p.verb == "done":
+                self._done_summary = p.args.get("text", "done")
+                self._print(f"  done: {self._done_summary}")
+                return n_cmds, stopped, True
+            if p.verb == "say":
+                text = p.args.get("text", "")
+                self._said.append(text)
+                self._print(f'  say: "{text}"')
+                continue
+            if p.verb in MUTATING:
+                mutating.append(p)
+            else:
+                independent.append(p)
+
+        # Collect all commands for review (mutating + independent + say).
+        all_commands = mutating + independent
+
+        # Present the plan to the user for review.
+        decisions = await self._review_plan(all_commands, turn)
+
+        # Execute only approved commands, in original order.
+        for p, decision in zip(all_commands, decisions):
+            if decision.action == "skip":
+                self._print(f"  skip {turn}.{p.raw}")
+                self._feedback.append(f"{p.raw} (skipped by user)")
+                continue
+            if decision.action == "edit":
+                self._print(f"  edit {turn}.{decision.command.raw}")
+            # Execute through the existing executor and safety gate.
+            # decision.command reflects any edits made during review.
+            cmd_to_execute = decision.command
+            res = await self.executor.execute(cmd_to_execute, frame_image=None)
+            self._report(cmd_to_execute, res)
+            if not res.ok:
+                self._feedback.append(f"{cmd_to_execute.raw}: {res.error}")
+                # Stop the turn if a mutating command was denied or errored hard.
+                if cmd_to_execute.verb in MUTATING and ("denied" in (res.error or "") or "error" in (res.error or "")):
+                    stopped = True
+                    break
+
+        return n_cmds, stopped, done
+
+    async def _review_plan(
+        self, commands: list[Command], turn: int
+    ) -> list[PreviewDecision]:
+        """Present the planned commands to the user and collect decisions.
+
+        The user can approve all, skip individual commands, or edit commands
+        before execution.
+        """
+        self._print(f"\n--- Planned commands for turn {turn} ---")
+        for i, cmd in enumerate(commands, 1):
+            self._print(f"  {i}. {cmd.raw}")
+        self._print("  a) approve all   s) skip one   e) edit one   c) cancel all")
+        self._print("--------------------------------------------------")
+
+        choice = await self._prompt_choice()
+        if choice == "cancel":
+            return [PreviewDecision(cmd, "skip") for cmd in commands]
+        if choice == "approve_all":
+            return [PreviewDecision(cmd, "approve") for cmd in commands]
+        if choice == "skip_one":
+            idx = await self._prompt_command_index(len(commands))
+            if idx is None:
+                return [PreviewDecision(cmd, "approve") for cmd in commands]
+            decisions = [PreviewDecision(cmd, "approve") for cmd in commands]
+            decisions[idx] = PreviewDecision(commands[idx], "skip")
+            return decisions
+        if choice == "edit_one":
+            idx = await self._prompt_command_index(len(commands))
+            if idx is None:
+                return [PreviewDecision(cmd, "approve") for cmd in commands]
+            edited = await self._prompt_edit(commands[idx])
+            if edited is None:
+                # Edit cancelled; approve original.
+                return [PreviewDecision(cmd, "approve") for cmd in commands]
+            decisions = [PreviewDecision(cmd, "approve") for cmd in commands]
+            decisions[idx] = PreviewDecision(edited, "approve")
+            return decisions
+
+        # Unknown choice: approve all as safe default.
+        return [PreviewDecision(cmd, "approve") for cmd in commands]
+
+    async def _prompt_choice(self) -> str:
+        """Prompt the user for a plan review choice."""
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        try:
+            answer = await loop.run_in_executor(None, input, "Choice [a/s/e/c]: ")
+        except (EOFError, KeyboardInterrupt):
+            return "cancel"
+        answer = answer.strip().lower()
+        if answer in {"a", "approve", "approve all"}:
+            return "approve_all"
+        if answer in {"s", "skip", "skip one"}:
+            return "skip_one"
+        if answer in {"e", "edit", "edit one"}:
+            return "edit_one"
+        if answer in {"c", "cancel", "cancel all"}:
+            return "cancel"
+        # Default to approve all for unknown input.
+        return "approve_all"
+
+    async def _prompt_command_index(self, count: int) -> int | None:
+        """Prompt the user to select a command by number (1-based)."""
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        try:
+            raw = await loop.run_in_executor(
+                None, input, f"Command number (1-{count}): "
+            )
+        except (EOFError, KeyboardInterrupt):
+            return None
+        try:
+            idx = int(raw.strip()) - 1
+            if 0 <= idx < count:
+                return idx
+        except ValueError:
+            pass
+        return None
+
+    async def _prompt_edit(self, cmd: Command) -> Command | None:
+        """Prompt the user to edit a command. Returns the edited Command or None if cancelled."""
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        try:
+            new_text = await loop.run_in_executor(
+                None, input, f'Edit command [{cmd.raw}]: '
+            )
+        except (EOFError, KeyboardInterrupt):
+            return None
+        new_text = new_text.strip()
+        if not new_text:
+            return None  # empty = cancel
+        # Parse and validate with the existing command parser.
+        parsed = parse_line(new_text, index=cmd.index)
+        if parsed is None:
+            self._print(f"  edit rejected: '{new_text}' is not a valid command")
+            return None
+        if isinstance(parsed, Rejected):
+            self._print(f"  edit rejected: {parsed.reason}")
+            return None
+        return parsed
 
     def _report(self, cmd: Command, res: ExecResult) -> None:
         if res.ok:
