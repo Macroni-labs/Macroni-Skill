@@ -6,6 +6,7 @@ Run an agent task, check the environment, or serve the MCP server.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
@@ -20,6 +21,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from server import mcp as _mcp_server  # noqa: E402
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="macroni", description="Macroni desktop agent")
@@ -32,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--live", action="store_true", help="inject real input (default: dry-run)")
     r.add_argument("--no-confirm", action="store_true", help="never ask before high-risk actions")
     r.add_argument("--max-turns", type=int)
+    r.add_argument("--preview", action="store_true", help="review planned commands before executing")
     r.add_argument("--config", help="TOML config path")
     r.set_defaults(func=cmd_run)
 
@@ -75,6 +79,7 @@ def cmd_run(args) -> int:
         max_tokens=cfg.max_tokens,
         risk_threshold=cfg.risk_threshold,
         confirmations=cfg.confirmations,
+        preview=getattr(args, "preview", False),
     )
     agent = Agent(provider=opts.provider, config=cfg, options=opts)
     try:
@@ -126,13 +131,15 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_mcp(args) -> int:
-    from server import main
-
-    # server.main parses sys.argv itself; strip the "mcp" subcommand so it sees
-    # just its own args.
-    argv = [a for a in sys.argv[1:] if a != "mcp"]
-    sys.argv = ["macroni-mcp"] + argv
-    main()
+    """Run the MCP stdio server."""
+    logging.basicConfig(
+        level=os.environ.get("MACRONI_LOG_LEVEL", "WARNING").upper(),
+        stream=sys.stderr,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+    _logger = logging.getLogger("macroni.cli")
+    _logger.info("Starting Macroni MCP server over stdio")
+    _mcp_server.run()
     return 0
 
 

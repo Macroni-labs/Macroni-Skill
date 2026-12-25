@@ -123,7 +123,7 @@ class SafetyGate:
             return Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score)
         # Floor: an element whose own name says delete/send/pay/etc. always asks,
         # whatever the score (the decider's score varies call to call).
-        target = cmd.args.get("element", "") or cmd.args.get("label", "") or ""
+        target = self._element_label(cmd)
         target_lower = str(target).lower()
         for word in RISKY_ELEMENT_WORDS:
             if word in target_lower:
@@ -133,6 +133,25 @@ class SafetyGate:
                     score,
                 )
         return Verdict("allow", "", score)
+
+    @staticmethod
+    def _element_label(cmd: Command) -> str:
+        """Extract the human-readable label of the target element from a command.
+
+        Element commands carry ``{"element": {"label": "Delete", ...}}`` in args.
+        Text-based commands carry ``{"label": "..."}`` or ``{"text": "..."}``.
+        Returns the label string, or "" when there is no element context.
+        """
+        element = cmd.args.get("element")
+        if isinstance(element, dict):
+            label = element.get("label", "")
+            if isinstance(label, str) and label.strip():
+                return label.strip()
+        for key in ("label", "text"):
+            value = cmd.args.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
 
     async def check(self, cmd: Command) -> Verdict:
         """Assess and, if confirming in live mode, ask the user."""

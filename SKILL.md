@@ -36,6 +36,32 @@ The agent uses a configurable LLM provider (OpenAI, Anthropic, Gemini, Ollama,
 OpenAI-compatible, or `fake:` for offline testing), a change-gated screen capturer,
 a safety gate (allow/confirm/deny), and the Macroni executor.
 
+## Preview mode
+
+Macroni can preview planned commands before executing them. Use `--preview` on
+the CLI to review each turn's command plan and approve, skip, or edit individual
+commands before any desktop action runs:
+
+```
+macroni-agent run --preview --text "open Safari and search for flights"
+```
+
+When preview mode is on:
+
+1. The model proposes commands for the current turn.
+2. All planned commands are displayed in order.
+3. You choose:
+   - `a` — approve all commands and execute them
+   - `s` — skip one selected command
+   - `e` — edit one selected command (parsed and validated before execution)
+   - `c` — cancel all planned commands (nothing executes)
+4. Approved commands run through the existing executor and safety gate.
+5. Preview approval does **not** bypass safety checks — confirm/deny rules and
+   local action approvals still apply to each command.
+
+Preview is opt-in; existing users keep the current execute-immediately
+behavior when `--preview` is not passed.
+
 ## Available MCP tools
 
 ### Screen
