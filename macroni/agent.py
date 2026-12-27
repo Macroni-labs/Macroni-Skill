@@ -53,6 +53,7 @@ class AgentOptions:
     jpeg_quality: int = 70
     max_retries: int = 2
     retry_backoff_seconds: float = 0.5
+    max_commands_per_minute: int = 60
     preview: bool = False
 
 
@@ -142,6 +143,9 @@ class Agent:
             vision=vision,
             max_retries=self._options.max_retries,
             retry_backoff_seconds=self._options.retry_backoff_seconds,
+            max_retries=opts.max_retries,
+            retry_backoff_seconds=opts.retry_backoff_seconds,
+            max_commands_per_minute=opts.max_commands_per_minute,
         )
         self._brain = Brain(
             provider=self._provider,
