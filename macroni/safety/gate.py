@@ -27,6 +27,14 @@ DENY_TEXT = re.compile(
     r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
+# Credential-like patterns: API keys, tokens, passwords in LLM-provided text.
+CREDENTIAL_PATTERN = re.compile(
+    r"(sk-[A-Za-z0-9]{20,}|"          # OpenAI-style keys
+    r"[A-Za-z0-9]{32,}|"              # Long hex tokens
+    r"(api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*[\S]{8,}|"  # key=value
+    r"(password|passwd|pwd)\s*[:=]\s*[\S]{6,})",  # password=value
+    re.I,
+)
 # Floor: element names that always require confirmation, whatever the score.
 RISKY_ELEMENT_WORDS = {
     "delete",
@@ -86,6 +94,8 @@ class SafetyGate:
             text = cmd.args.get("text", "")
             if DENY_TEXT.search(text):
                 return Verdict("deny", "dangerous shell text")
+            if CREDENTIAL_PATTERN.search(text):
+                return Verdict("deny", "credential or secret in typed text")
             if "\n" in text or "\r" in text:
                 return Verdict("confirm", "multiline text presses Return")
         if cmd.verb == "press":

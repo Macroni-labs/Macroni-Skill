@@ -8,6 +8,7 @@ approval by default (the same approval store the MCP server uses).
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -58,6 +59,7 @@ class Executor:
         vision: VisionEngine | None = None,
         max_retries: int = 2,
         retry_backoff_seconds: float = 0.5,
+        max_commands_per_minute: int = 60,
     ) -> None:
         if controller is None:
             controller = ComputerController(osapi, get_primary_screen_size())
@@ -71,6 +73,9 @@ class Executor:
         self._held: set[str] = set()
         self._max_retries = max(0, int(max_retries))
         self._retry_backoff = max(0.0, float(retry_backoff_seconds))
+        # Rate limiting: max commands per minute to prevent LLM command flooding.
+        self._max_commands_per_minute = max(0, int(max_commands_per_minute))
+        self._command_timestamps: list[float] = []
 
     @property
     def max_retries(self) -> int:
@@ -86,6 +91,20 @@ class Executor:
         for attempt in range(self._max_retries + 1):
             try:
                 async with self._lock:
+                    # Rate limit: reject commands exceeding max_commands_per_minute.
+                    now = time.monotonic()
+                    self._command_timestamps = [
+                        ts for ts in self._command_timestamps if now - ts < 60.0
+                    ]
+                    if len(self._command_timestamps) >= self._max_commands_per_minute:
+                        return ExecResult(
+                            ok=False,
+                            events=[],
+                            error=f"rate limited: max {self._max_commands_per_minute} commands per minute",
+                            posted_t=t0,
+                        )
+                    self._command_timestamps.append(now)
+
                     if approved_verdict is None:
                         verdict = await self._safety.check(cmd)
                         if verdict.action == "deny":
@@ -102,11 +121,7 @@ class Executor:
                             elif self._confirm is not None:
                                 try:
                                     confirmation = self._confirm(cmd, verdict)
-                                    ok = (
-                                        await confirmation
-                                        if isawaitable(confirmation)
-                                        else confirmation
-                                    )
+                                    ok = await confirmation if isawaitable(confirmation) else confirmation
                                 except Exception:
                                     ok = False
                                 if not ok:
@@ -123,6 +138,7 @@ class Executor:
                                 )
                         approved_verdict = verdict
                     verdict = approved_verdict
+                    result = await self._perform(cmd, verdict)
                     result = await self._perform(cmd, verdict)
                     result.posted_t = t0
                     if result.ok or attempt == self._max_retries:
