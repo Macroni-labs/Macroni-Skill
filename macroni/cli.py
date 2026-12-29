@@ -36,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-confirm", action="store_true", help="never ask before high-risk actions")
     r.add_argument("--max-turns", type=int)
     r.add_argument("--preview", action="store_true", help="review planned commands before executing")
+    r.add_argument("--max-commands-per-minute", type=int, default=60, help="max commands per minute (rate limit)")
     r.add_argument("--config", help="TOML config path")
     r.set_defaults(func=cmd_run)
 
@@ -80,6 +81,7 @@ def cmd_run(args) -> int:
         risk_threshold=cfg.risk_threshold,
         confirmations=cfg.confirmations,
         preview=getattr(args, "preview", False),
+        max_commands_per_minute=getattr(args, "max_commands_per_minute", 60),
     )
     agent = Agent(provider=opts.provider, config=cfg, options=opts)
     try:

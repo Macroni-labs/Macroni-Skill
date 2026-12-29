@@ -62,6 +62,87 @@ When preview mode is on:
 Preview is opt-in; existing users keep the current execute-immediately
 behavior when `--preview` is not passed.
 
+## Observability and instrumentation
+
+Macroni instruments the agent brain so production behavior is visible and
+diagnosable. Every agent session emits structured logs, counters, histograms,
+and distributed traces so you can answer: what is the agent doing, where is it
+slow, and why did it fail.
+
+### Enable observability
+
+Set environment variables before running:
+
+```
+export MACRONI_LOG_LEVEL=INFO        # log level (default: INFO)
+```
+
+### Structured logs
+
+Every agent session emits JSON log lines to stderr with a stable `event` name,
+correlation IDs (`request_id`, `task_id`), and machine-readable fields:
+
+```json
+{"ts":"2026-12-28T14:22:01","level":"INFO","logger":"macroni","msg":"agent_session_started","request_id":"a1b2c3d4","event":"agent_session_started","fields":{"provider":"openrouter:google/gemini-3.1-flash-lite","dry_run":true,"max_turns":6}}
+```
+
+### Metrics
+
+Counters and histograms track command execution, denials, retries, and latency:
+
+| Metric | Kind | Labels | Description |
+|--------|------|--------|-------------|
+| `agent.sessions.started` | counter | provider | Sessions started |
+| `agent.sessions.finished` | counter | provider | Sessions finished |
+| `commands.executed` | counter | verb | Commands successfully executed |
+| `commands.denied` | counter | verb | Commands denied by safety gate |
+| `commands.rejected` | counter | reason | Commands rejected during parsing |
+| `commands.errored` | counter | verb | Commands that errored during execution |
+| `turn_duration_ms` | histogram | turn | Turn execution latency |
+
+### Distributed tracing
+
+Every agent run creates a root trace span (`agent_session`) with span IDs for
+each turn and command. Use the trace ID to follow a single task across capture
+→ planner → executor → desktop input.
+
+### Access telemetry
+
+From Python:
+
+```python
+from macroni.agent import Agent
+from macroni.telemetry import metrics_snapshot, tracer
+
+agent = Agent(provider="fake:demo", dry_run=True)
+result = await agent.run("open calculator")
+
+# Metrics snapshot
+print(metrics_snapshot())
+
+# Trace spans
+print(tracer().snapshot())
+
+agent.close()
+```
+
+From CLI:
+
+```bash
+# Run with logging to stderr
+MACRONI_LOG_LEVEL=INFO macroni-agent run --text "open calculator"
+
+# Inspect metrics via the agent object
+python -c "
+from macroni.agent import Agent
+from macroni.telemetry import metrics_snapshot
+agent = Agent(provider='fake:demo', dry_run=True)
+result = agent.run_sync('open calculator')
+print(metrics_snapshot())
+agent.close()
+"
+```
+
 ## Available MCP tools
 
 ### Screen

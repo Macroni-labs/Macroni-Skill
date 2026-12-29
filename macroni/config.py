@@ -64,6 +64,11 @@ class Config:
     confirmations: bool = True
     preview: bool = False
 
+    # observability
+    log_level: str = "INFO"
+    metrics_enabled: bool = True
+    tracing_enabled: bool = True
+
     # storage
     runs_dir: str = "runs"
     data_dir: str = str(Path.home() / ".macroni")
