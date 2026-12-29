@@ -25,6 +25,7 @@ from ..commands import MUTATING, Command, parse_all
 from ..config import Config  # noqa: F401  (kept for API compatibility)
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate
+from ..telemetry import counter, current_context, histogram, span
 
 
 @dataclass
@@ -34,6 +35,7 @@ class BrainConfig:
     max_tokens: int = 600
     dry_run: bool = True
     preview: bool = False
+    max_commands_per_minute: int = 60
 
 
 @dataclass
@@ -131,6 +133,16 @@ class Brain:
         if self.cfg.preview:
             return await self._preview_turn(turn, frame)
 
+        request_id = current_context().request_id if current_context() else None
+        with span(
+            f"turn_{turn}",
+            trace_id=request_id,
+            attributes={"turn": turn, "frame_seq": frame.seq},
+        ):
+            return await self._turn_impl(turn, frame)
+
+    async def _turn_impl(self, turn: int, frame: Frame) -> tuple[int, bool, bool]:
+        """Inner turn logic extracted so it can be wrapped in a trace span."""
         context = (
             f"Task: {self._task}\n"
             f"Turn {turn} of {self.cfg.max_turns}.\n"
@@ -186,6 +198,7 @@ class Brain:
                 parsed.append(p)
             else:
                 self._feedback.append(f"rejected {p.raw}: {p.reason}")
+                counter("commands.rejected", labels={"reason": p.reason})
 
         if not parsed:
             return n_cmds, stopped, done
@@ -217,10 +230,14 @@ class Brain:
             for p, res in zip(independent, results, strict=False):
                 if isinstance(res, BaseException):
                     self._feedback.append(f"{p.raw}: error: {res}")
+                    counter("commands.errored", labels={"verb": p.verb})
                     continue
                 self._report(p, res)
                 if not res.ok:
                     self._feedback.append(f"{p.raw}: {res.error}")
+                    counter("commands.denied", labels={"verb": p.verb})
+                else:
+                    counter("commands.executed", labels={"verb": p.verb})
 
         # Run mutating commands sequentially.
         for p in mutating:
@@ -228,6 +245,9 @@ class Brain:
             self._report(p, res)
             if not res.ok:
                 self._feedback.append(f"{p.raw}: {res.error}")
+                counter("commands.denied", labels={"verb": p.verb})
+            else:
+                counter("commands.executed", labels={"verb": p.verb})
 
         return n_cmds, stopped, done
 
