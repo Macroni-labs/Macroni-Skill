@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -37,6 +38,16 @@ from .config import Config, load_config
 from .providers import create as create_provider
 from .providers.base import Provider
 from .safety.gate import SafetyGate, Verdict, terminal_confirm
+from .telemetry import (
+    TelemetryContext,
+    counter,
+    current_context,
+    histogram,
+    metrics_snapshot,
+    set_context,
+    span,
+    tracer,
+)
 
 
 @dataclass
@@ -104,6 +115,19 @@ class Agent:
     def open(self) -> None:
         if self._closed:
             raise RuntimeError("Agent is closed")
+        # Create a telemetry context for this agent session so every turn and
+        # command carries a stable request_id and task_id across logs/metrics/traces.
+        request_id = uuid.uuid4().hex[:16]
+        set_context(TelemetryContext(request_id=request_id))
+        # Root trace span for the whole agent session.
+        self._session_span = tracer().start_span(
+            "agent_session",
+            attributes={
+                "provider": self._provider_spec,
+                "dry_run": self.cfg.dry_run,
+                "max_turns": self.cfg.max_turns,
+            },
+        )
         self._provider = create_provider(self._provider_spec, self.cfg)
         if self._injected_capturer is not None:
             self._capturer = self._injected_capturer
@@ -141,8 +165,6 @@ class Agent:
             live=not self.cfg.dry_run,
             confirm=self._confirm,
             vision=vision,
-            max_retries=self._options.max_retries,
-            retry_backoff_seconds=self._options.retry_backoff_seconds,
             max_retries=opts.max_retries,
             retry_backoff_seconds=opts.retry_backoff_seconds,
             max_commands_per_minute=opts.max_commands_per_minute,
@@ -160,6 +182,17 @@ class Agent:
                 preview=getattr(self.cfg, "preview", False),
             ),
         )
+        # Emit session-started event.
+        counter("agent.sessions.started", labels={"provider": self._provider_spec})
+        log_event(
+            "agent_session_started",
+            request_id=request_id,
+            fields={
+                "provider": self._provider_spec,
+                "dry_run": self.cfg.dry_run,
+                "max_turns": self.cfg.max_turns,
+            },
+        )
 
     def close(self) -> None:
         if self._closed:
@@ -172,6 +205,16 @@ class Agent:
                 pass
         if self._capturer is not None and self._injected_capturer is None:
             self._capturer.stop()
+        # Finish the session span and emit session-ended metrics/events.
+        if hasattr(self, "_session_span") and self._session_span is not None:
+            tracer().finish_span(self._session_span)
+        counter("agent.sessions.finished", labels={"provider": self._provider_spec})
+        request_id = current_context().request_id if current_context() else None
+        log_event(
+            "agent_session_finished",
+            request_id=request_id,
+            fields={"provider": self._provider_spec},
+        )
 
     # ------------------------------------------------------------------ run
     async def run(self, task: str) -> RunResult:
@@ -232,4 +275,6 @@ class Agent:
             "max_turns": self.cfg.max_turns,
             "max_retries": self.executor.max_retries,
             "capture": capturer_stats,
+            "metrics": metrics_snapshot(),
+            "trace_spans": tracer().snapshot(),
         }
